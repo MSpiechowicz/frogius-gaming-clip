@@ -89,6 +89,44 @@ class ConfigTests(IsolatedTest):
         with self.assertRaises(ValueError):
             library.choose(src)
 
+    def test_default_positions_validate_and_reset_independently(self):
+        logo = dict(x=1080 - studio.LOGO_W, y=1920 - studio.LOGO_H)
+        title = dict(x=0, y=100, size=112)
+        defaults = dict(logo=logo, captions=dict(y=100), title=title)
+        studio.settings_set({"defaults": defaults})
+        self.assertEqual(json.loads(self.cfg.read_text())["defaults"], defaults)
+        for invalid in [
+            None, [], {"other": None},
+            {"logo": {}}, {"logo": dict(logo, x=-1)}, {"logo": dict(logo, y=-1)},
+            {"logo": dict(logo, x=717)}, {"logo": dict(logo, y=1771)},
+            {"logo": dict(logo, x=True)}, {"logo": dict(logo, y=1.5)},
+            {"captions": 100}, {"captions": {"y": 99}}, {"captions": {"y": 1771}},
+            {"captions": {"y": 150.5}}, {"captions": {"y": "900"}},
+            {"title": dict(title, x=-1)}, {"title": dict(title, y=101)},
+            {"title": dict(title, size=35)}, {"title": dict(title, size=113)},
+            {"title": dict(title, x=False)}, {"title": dict(title, y=float("nan"))},
+            {"title": dict(title, color="#ffffff")}, {"title": {"size": 80}},
+        ]:
+            with self.subTest(defaults=invalid), self.assertRaises(ValueError):
+                studio.settings_set({"defaults": invalid})
+            self.assertEqual(config.load()["defaults"], defaults)
+
+        result = studio.settings_set({"defaults": {"logo": None, "captions": {"y": 1770}}})
+        self.assertEqual(result["config"]["defaults"], dict(captions=dict(y=1770), title=title))
+        self.assertEqual(studio.logo_pos({"logo": "right"}), (660, 64))
+        self.assertEqual(studio.logo_pos({"logo": "left"}), (40, 64))
+        studio.settings_set({"defaults": {"title": None, "captions": None}})
+        self.assertEqual(config.load()["defaults"], {})
+        self.assertEqual(title_overlay.style_for({}), title_overlay.DEFAULT)
+
+    def test_title_position_fills_only_missing_fields(self):
+        position = dict(x=50.5, y=0, size=36)
+        studio.settings_set({"defaults": {"title": position}})
+        self.assertEqual(title_overlay.style_for({}), {**title_overlay.DEFAULT, **position})
+        style = title_overlay.style_for({"titleStyle": {"x": 0, "design": "classic"}})
+        self.assertEqual((style["x"], style["y"], style["size"], style["design"]),
+                         (0, 0, 36, "classic"))
+
     def test_i18n(self):
         self.assertEqual(i18n.t("export"), "MP4 export")
         config.update({"language": "pl"})

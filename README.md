@@ -71,7 +71,8 @@ The example below assumes `xdg-user-dir VIDEOS` returns `~/Videos`, also the fal
     "madeForKids": false,
     "syntheticMedia": false
   },
-  "captions": {}
+  "captions": {},
+  "defaults": {}
 }
 ```
 
@@ -80,6 +81,8 @@ The example below assumes `xdg-user-dir VIDEOS` returns `~/Videos`, also the fal
 - Empty `python` tries `engine/.venv/bin/python`, `engine/.local/venv/bin/python`, then `python3` on PATH. Empty `llama` tries `<models>/llama/llama-cli`, `engine/.local/llama/llama-cli`, then PATH. Set either to an executable path to override it. The shell looks in `engine/` unless you set `FROGIUS_CLIPS_ENGINE`.
 - Use a square transparent avatar, a horizontal wordmark and a TrueType font. The renderer uses `titleFont` for classic Latin titles and a DejaVu fallback for non-ASCII text. Other templates have their own fonts under `engine/fonts/`. The editor's bundled example artwork and swatches are static.
 - `captions` stores the default style. Supported fields are `font`, `size` (38–132), `color` and `accent` (hex RGB), `upper` (boolean) and `effect` (words, plain, box, single, glow or pop). The editor can save these defaults.
+- In **Settings → Default positions**, choose **Use current clip** for the logo, captions or title. The save icon beside each position control does the same. **Reset** restores the factory setting for that element. Saved clip positions take precedence.
+- `defaults` can contain `"logo": {"x": 40, "y": 64}` and `"captions": {"y": 608}` in 1080 × 1920 pixels, and `"title": {"x": 50, "y": 25, "size": 100}` with percentage coordinates and size in pixels. Without a caption position, the editor calculates it from the framing.
 
 ## Local models
 
@@ -110,7 +113,7 @@ For Gaming and Coding the default OBS canvas is 1920 × 1080, with a camera in t
 
 - Close the window to hide it in the tray. Choose Quit to exit. OpenDeck can launch `~/.local/bin/frogius-clips` with `--latest`, `--ai` or `--folder`. Use OBS replay buffer controls to save replays.
 - Space toggles playback and Ctrl+S saves outside text fields. The library detects folders with `cuts.json` and MP4s, preferring a `-clean` copy when available. `Studio/` stores thumbnails and project state.
-- Drag a title or adjust its position and duration. AI uses four frames to choose design and color. Lock either property to keep your choice. Logo replacement crops the original top band.
+- Drag a title or adjust its position and duration. AI uses four frames to choose design and color. Lock either property to keep your choice. Logo replacement crops the original top band on clips with a baked-in logo. Clips generated with a custom logo position keep a logo-free editing copy so the logo can move without cropping.
 - Split layouts enable captions by default at the camera boundary. Click a time to seek, edit a word, clear it to omit it, or press Enter to split it. Inserting or deleting a word redistributes timing inside its phrase. Pauses over 0.25 seconds separate phrases. Trimming preserves source timing.
 - Each export creates a new subdirectory under `Eksport/` with `clip.mp4`, `clip.txt` and `thumbnail.jpg`. Deleting a clip moves its files and exports to desktop Trash. Deleting the last clip moves the folder and records its name in `.deleted` to prevent regeneration. OBS originals stay on disk.
 

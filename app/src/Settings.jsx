@@ -9,6 +9,7 @@ import {
   Languages,
   LoaderCircle,
   Plus,
+  SlidersHorizontal,
   Settings,
   Video,
   Trash2,
@@ -189,6 +190,58 @@ function TextSetting({ label, value, onSave }) {
         }}
       />
     </label>
+  );
+}
+
+function DefaultPositions({ defaults, positions, savePosition }) {
+  const t = useT();
+  function describe(name, pos) {
+    if (!pos) return t("factoryDefault");
+    const unit = name === "title" ? "percent" : "pixels";
+    return [
+      pos.x != null && "X " + t(unit, { value: pos.x }),
+      "Y " + t(unit, { value: pos.y }),
+      pos.size && t("size") + " " + t("pixels", { value: pos.size }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return (
+    <section>
+      <h2>
+        <SlidersHorizontal />
+        {t("defaultPositions")}
+      </h2>
+      {[
+        ["logo", t("logoLabel")],
+        ["captions", t("tab.captions")],
+        ["title", t("title")],
+      ].map(([name, label]) => (
+        <div
+          className="line default-position"
+          role="group"
+          aria-label={label}
+          key={name}
+        >
+          <div className="spacer">
+            <strong>{label}</strong>
+            <small>{describe(name, defaults[name])}</small>
+          </div>
+          <button
+            disabled={!positions[name]}
+            onClick={() => savePosition(name)}
+          >
+            {t("useCurrentClip")}
+          </button>
+          <button
+            disabled={!defaults[name]}
+            onClick={() => savePosition(name, null)}
+          >
+            {t("resetPosition")}
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -472,6 +525,8 @@ function Youtube({ settings }) {
 
 export function SettingsPanel({
   settings,
+  positions,
+  savePosition,
   languages,
   chooseFolder,
   busy,
@@ -555,6 +610,11 @@ export function SettingsPanel({
                 ))}
               </div>
             </section>
+            <DefaultPositions
+              defaults={config.defaults}
+              positions={positions}
+              savePosition={savePosition}
+            />
             <Sources settings={settings} />
             <section>
               <div className="line">

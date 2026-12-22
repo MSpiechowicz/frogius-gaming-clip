@@ -16,11 +16,17 @@ from i18n import t
 import library
 import replay
 import models
+import title_overlay
 
 HERE = Path(__file__).resolve().parent
 # Ordinary recordings shorter than this are false starts, not Shorts.
 MIN_RECORDING = 60
 SHORTS_PER_RECORDING = 2
+PLAIN_SUFFIX = "-plain-clean.mp4"
+
+
+def unbranded(path):
+    return path.name.endswith(PLAIN_SUFFIX)
 
 
 def highlights(path, duration, side=None):
@@ -118,11 +124,7 @@ def render(
             "[b]scale=1080:1080:force_original_aspect_ratio=decrease:force_divisible_by=2[game];"
             "[base][game]overlay=(W-w)/2:(H-h)/2[canvas];"
         )
-    y = 52 if wide else 285
-    graph = layout + (
-        f"[1:v]scale=210:210[avatar];[2:v]scale=430:-2[logo];"
-        f"[canvas][avatar]overlay=205:{y}[frog];[frog][logo]overlay=440:{y + 4},setsar=1[v]"
-    )
+    graph = layout + "[canvas]setsar=1[portrait];"
     if portrait and (wide or side):
         graph = replay.split_graph("wide" if wide else side, frame)
     elif portrait:
@@ -132,22 +134,38 @@ def render(
             "[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,"
             f"crop=1080:1920:(iw-ow)*{anchor}:(ih-oh)/2,setsar=1[portrait];"
         )
-    if portrait:
+    # Reframing must retain the source's branding, independent of later settings.
+    logo = None if dest.stem.endswith("-clean") else config.load()["defaults"].get("logo")
+    render_clean = None
+    if logo:
+        # A custom logo may be anywhere, so cropping the top cannot remove it.
+        render_clean = dest.with_name(dest.stem + PLAIN_SUFFIX)
+        graph += "[portrait]split[original][picture];"
+    if unbranded(dest):
+        graph += "[portrait]null[v]"
+    elif portrait or logo:
+        x, y = (logo["x"], logo["y"]) if logo else (40, 64)
+        picture = "picture" if logo else "portrait"
         graph += (
             "[1:v]scale=150:150[mascot];[2:v]scale=250:-2[logo];"
-            "[portrait][mascot]overlay=40:64[branded];"
-            "[branded][logo]overlay=154:79[v]"
+            f"[{picture}][mascot]overlay={x}:{y}[branded];"
+            f"[branded][logo]overlay={x + 114}:{y + 15}[v]"
+        )
+    else:
+        y = 52 if wide else 285
+        graph += (
+            "[1:v]scale=210:210[avatar];[2:v]scale=430:-2[logo];"
+            f"[portrait][avatar]overlay=205:{y}[frog];[frog][logo]overlay=440:{y + 4}[v]"
         )
     extra = []
     if portrait and titled:
-        base = Path(__file__).resolve().parent
         title = dest.with_suffix(".png")
         try:
             models.require("whisper", "qwen", "mmproj", "llama")
             sp.run(
                 [
                     config.python(),
-                    base / "title.py",
+                    HERE / "title.py",
                     path,
                     str(start),
                     str(length),
@@ -159,12 +177,16 @@ def render(
         except (OSError, ValueError, sp.SubprocessError) as error:
             print(t("clean_clip"), error, file=sys.stderr)
         else:
-            render_clean = dest.with_name(dest.stem + "-clean.mp4")
+            style = title_overlay.style_for({"titleStyle": title_overlay.preset_for(title)})
             extra = ["-i", str(title)]
-            graph = (
-                graph.removesuffix("[v]")
-                + "[ready];[ready]split[original][clean];[clean][3:v]overlay=(W-w)*0.5:(H-h)*0.25:enable='lt(t,5)'[v]"
-            )
+            graph = graph.removesuffix("[v]") + "[ready];"
+            base = "ready"
+            if not render_clean:
+                render_clean = dest.with_name(dest.stem + "-clean.mp4")
+                graph += "[ready]split[original][titlebase];"
+                base = "titlebase"
+            gate = f":enable='lt(t,{style['seconds']})'" if style["seconds"] else ""
+            graph += f"[{base}][3:v]overlay=(W-w)*{style['x'] / 100}:(H-h)*{style['y'] / 100}{gate}[v]"
     audio = "0:a:0"
     if wide and tracks == 2:
         graph += ";[0:a:0][0:a:1]amix=inputs=2:duration=longest[mix]"
@@ -186,7 +208,7 @@ def render(
         "-filter_complex",
         graph,
     ]
-    if extra and audio == "[mix]":
+    if render_clean and audio == "[mix]":
         cmd[-1] += ";[mix]asplit[mainaudio][cleanaudio]"
         audio = "[mainaudio]"
     options = [
@@ -210,7 +232,7 @@ def render(
         "+faststart",
     ]
     cmd.extend(["-map", "[v]", "-map", audio, *options, str(dest)])
-    if extra:
+    if render_clean:
         clean_audio = "[cleanaudio]" if audio == "[mainaudio]" else audio
         cmd.extend(
             ["-map", "[original]", "-map", clean_audio, *options, str(render_clean)]

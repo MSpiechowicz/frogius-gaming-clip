@@ -62,6 +62,7 @@ def defaults():
             "syntheticMedia": False,
         },
         "captions": {},
+        "defaults": {},
     }
 
 

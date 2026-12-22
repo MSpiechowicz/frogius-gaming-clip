@@ -25,18 +25,28 @@ DEFAULT = dict(
 )
 
 
-def style_for(edit):
-    style = {**DEFAULT, **edit.get("titleStyle", {})}
+def preset_for(path):
+    sidecar = path.with_suffix(".style.json")
+    if sidecar.is_file() and not sidecar.is_symlink():
+        return json.loads(sidecar.read_text())
+    return {}
+
+
+def valid_position(style):
+    return all(
+        type(style[k]) in (int, float) and low <= style[k] <= high
+        for k, low, high in (("x", 0, 100), ("y", 0, 100), ("size", 36, 112))
+    )
+
+
+def style_for(edit, defaults=None):
+    if defaults is None:
+        defaults = config.load()["defaults"]
+    style = {**DEFAULT, **defaults.get("title", {}), **edit.get("titleStyle", {})}
     if not (
-        all(
-            type(style[k]) in (int, float) and low <= style[k] <= high
-            for k, low, high in [
-                ("x", 0, 100),
-                ("y", 0, 100),
-                ("size", 36, 112),
-                ("seconds", 0, 120),
-            ]
-        )
+        valid_position(style)
+        and type(style["seconds"]) in (int, float)
+        and 0 <= style["seconds"] <= 120
         and style["design"] in DESIGNS
         and type(style["split"]) is int
         and 0 <= style["split"] <= 60

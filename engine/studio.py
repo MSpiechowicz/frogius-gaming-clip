@@ -39,8 +39,8 @@ def write(path, data):
     os.replace(out.name, path)
 
 
-def caption_defaults():
-    return wc.validate(config.load()["captions"])
+def caption_defaults(cfg=None):
+    return wc.validate((cfg or config.load())["captions"])
 
 
 def add_fonts(tmp):
@@ -65,8 +65,11 @@ def sources():
 
 
 def metadata(p, cache):
-    clean = p.with_name(p.stem + "-clean.mp4")
-    if not clean.is_file() or clean.is_symlink():
+    for suffix in (shorts.PLAIN_SUFFIX, "-clean.mp4"):
+        clean = p.with_name(p.stem + suffix)
+        if clean.is_file() and not clean.is_symlink():
+            break
+    else:
         clean = p
     meta = cache / "source.json"
     if not meta.exists():
@@ -172,9 +175,11 @@ def framed(p, cache, frame):
         raise ValueError(t("original"))
     if not replay.valid_frame(frame):
         raise ValueError(t("frame"))
+    source = metadata(p, cache)[0]
     if frame == info["frame"]:
-        return metadata(p, cache)[0]
-    dest = p.with_name(f"{p.stem}-kadr-{frame['x']}-{frame['w']}-clean.mp4")
+        return source
+    suffix = shorts.PLAIN_SUFFIX if shorts.unbranded(source) else "-clean.mp4"
+    dest = p.with_name(f"{p.stem}-kadr-{frame['x']}-{frame['w']}{suffix}")
     if not dest.is_file():
         with tempfile.TemporaryDirectory(dir=p.parent) as work:
             temp = Path(work) / dest.name
@@ -213,6 +218,14 @@ def still(p, cache):
     return "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()
 
 
+def apply_positions(edit, defaults):
+    if edit.get("captionY") is None:
+        edit["captionY"] = defaults.get("captions", {}).get("y")
+    if edit.get("logoPos") is None:
+        edit["logoPos"] = defaults.get("logo")
+    edit["titleStyle"] = title_overlay.style_for(edit, defaults)
+
+
 def record(key, p):
     cache = config.output() / "Studio" / key
     cache.mkdir(parents=True, exist_ok=True)
@@ -229,28 +242,24 @@ def record(key, p):
             and file.resolve().is_relative_to(p.parent / "Eksport")
         ):
             saved.update(export="", rendered=None)
+    cfg = config.load()
     for item in (initial, saved.get("edit"), saved.get("rendered")):
         if item is not None:
             item.setdefault("frame", None)
-            item.setdefault("captionY", None)
-            item.setdefault("logoPos", None)
             if "captionStyle" not in item:
-                item["captionStyle"] = caption_defaults()
+                item["captionStyle"] = caption_defaults(cfg)
                 if item.pop("captionMode", None) == "plain":
                     item["captionStyle"]["effect"] = "plain"
             if "titleStyle" not in item:
-                sidecar = p.with_suffix(".style.json")
-                preset = (
-                    json.loads(sidecar.read_text())
-                    if sidecar.is_file() and not sidecar.is_symlink()
-                    else {}
-                )
-                item["titleStyle"] = title_overlay.style_for({"titleStyle": preset})
-            else:
-                item["titleStyle"] = title_overlay.style_for(item)
+                item["titleStyle"] = title_overlay.preset_for(p)
+            # A previously exported file cannot inherit a later change.
+            apply_positions(item, {} if item is saved.get("rendered") else cfg["defaults"])
+    if initial["logoPos"] and not shorts.unbranded(clean):
+        initial["logo"] = "left"
     return dict(
         id=key,
         source=str(clean),
+        unbranded=shorts.unbranded(clean),
         path=str(p),
         date=p.stat().st_mtime,
         thumb="data:image/jpeg;base64,"
@@ -280,26 +289,17 @@ def settings(request, duration):
             for w in s["words"]
         ):
             raise ValueError(t("caption_text"))
-    s["titleStyle"] = title_overlay.style_for(s)
-    s["captionStyle"] = wc.validate(s.get("captionStyle", {}))
-    s.setdefault("captionY", None)
-    s.setdefault("logoPos", None)
+    cfg = config.load()
+    apply_positions(s, cfg["defaults"])
+    s["captionStyle"] = wc.validate(s.get("captionStyle", cfg["captions"]))
     s.setdefault("frame", None)
     if s["frame"] is not None and not replay.valid_frame(s["frame"]):
         raise ValueError(t("frame"))
     pos = s["logoPos"]
-    if not (
-        pos is None
-        or isinstance(pos, dict)
-        and set(pos) == {"x", "y"}
-        and type(pos["x"]) == int
-        and type(pos["y"]) == int
-        and 0 <= pos["x"] <= 1080 - LOGO_W
-        and 0 <= pos["y"] <= 1920 - LOGO_H
-    ):
+    if pos is not None and not valid_logo(pos):
         raise ValueError(t("logo_position"))
     if not (
-        (s["captionY"] is None or type(s["captionY"]) == int and 100 <= s["captionY"] <= 1770)
+        (s["captionY"] is None or valid_caption_y(s["captionY"]))
         and min(0.09, duration) <= s["end"] - s["start"]
         and 0 <= s["start"] < s["end"] <= duration + 0.001
         and 1 <= s["zoom"] <= 2
@@ -338,17 +338,33 @@ def caption_words(edit):
 LOGO_W, LOGO_H = 364, 150
 
 
+def valid_logo(pos):
+    return (
+        isinstance(pos, dict)
+        and pos.keys() == {"x", "y"}
+        and type(pos["x"]) is int and 0 <= pos["x"] <= 1080 - LOGO_W
+        and type(pos["y"]) is int and 0 <= pos["y"] <= 1920 - LOGO_H
+    )
+
+
+def valid_caption_y(y):
+    return type(y) is int and 100 <= y <= 1770
+
+
 def logo_pos(edit):
-    pos = edit.get("logoPos")
+    pos = edit.get("logoPos") or config.load()["defaults"].get("logo")
     if pos:
         return pos["x"], pos["y"]
-    return (40 if edit["logo"] == "left" else 660), 64
+    return (660 if edit["logo"] == "right" else 40), 64
 
 
 def caption_y(source, edit):
     if edit.get("captionY") is not None:
         return edit["captionY"]
-    change = edit["logo"] != "original"
+    pos = config.load()["defaults"].get("captions")
+    if pos:
+        return pos["y"]
+    change = edit["logo"] != "original" and not shorts.unbranded(source)
     scale = math.ceil(540 * max(edit["zoom"], 1.15 if change else 1)) / 540
     center = (
         replay.camera_height(edit.get("frame"))
@@ -397,8 +413,8 @@ def export(source, edit, tmp):
         "-i",
         source,
     ]
-    # The source contains a baked logo. Remove its top strip before rebranding.
-    change = edit["logo"] != "original"
+    # Only legacy sources with a baked logo need their top strip removed.
+    change = edit["logo"] != "original" and not shorts.unbranded(source)
     zoom = max(edit["zoom"], 1.15 if change else 1)
     w = math.ceil(540 * zoom) * 2
     y = "ih-oh" if change else "(ih-oh)/2"
@@ -410,7 +426,7 @@ def export(source, edit, tmp):
         if script:
             (tmp / name).write_text(script)
             graph += ",ass=subs.ass:fontsdir=fonts"
-    if edit["logo"] in ("left", "right"):
+    if edit["logo"] != "off" and (change or shorts.unbranded(source)):
         x, y = logo_pos(edit)
         cmd += [
             "-i",
@@ -513,6 +529,7 @@ def trash(p, cache):
         targets = [
             p,
             p.with_name(p.stem + "-clean.mp4"),
+            p.with_name(p.stem + shorts.PLAIN_SUFFIX),
             p.with_suffix(".txt"),
             p.with_suffix(".style.json"),
             *p.parent.glob(glob.escape(p.stem) + "-kadr-*-clean.mp4"),
@@ -575,6 +592,21 @@ def settings_set(patch):
 
     schema = config.defaults()
     check_types(cfg, schema)
+    if "defaults" in patch:
+        # Each position is a complete snapshot. Null resets only that element.
+        fields = {"logo": {"x", "y"}, "captions": {"y"}, "title": {"x", "y", "size"}}
+        for name, pos in patch["defaults"].items():
+            if name not in fields:
+                raise ValueError(t("invalid_positions"))
+            if pos is None:
+                del cfg["defaults"][name]
+            elif (
+                not isinstance(pos, dict) or pos.keys() != fields[name]
+                or (name == "logo" and not valid_logo(pos))
+                or (name == "captions" and not valid_caption_y(pos["y"]))
+                or (name == "title" and not title_overlay.valid_position(pos))
+            ):
+                raise ValueError(t("invalid_positions"))
     if cfg["language"] not in config.LANGUAGES:
         raise ValueError(t("invalid_language"))
     if not cfg["models"].strip() or not cfg["youtube"]["token"].strip():

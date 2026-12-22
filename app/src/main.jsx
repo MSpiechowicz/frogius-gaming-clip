@@ -530,6 +530,7 @@ function App() {
   const { t, lang, locale } = useLanguage();
   const sorts = sortsFor(locale);
   const settings = useSettings(notify);
+  const defaults = settings.config?.defaults ?? {};
   const folder = settings.config?.output ?? "";
   const openModels = () => settings.open("models");
   const languages = ["en", "pl"].map((code) => [code, t(code)]);
@@ -671,6 +672,11 @@ function App() {
       let items = await call("list");
       if (version !== revision.current) return;
       setList(items);
+      // Reload inherited positions without replacing unsaved edits.
+      const active = current.current;
+      const updated = items.find((r) => r.id === active.row?.id);
+      if (updated && !active.dirty && !same(updated.edit, active.row.edit))
+        setEdit(updated.edit);
       if (items.length && (latest || !items.some((r) => r.id === id)))
         select(items[0]);
     } catch (e) {
@@ -715,7 +721,7 @@ function App() {
       setBusy("");
     }
   }
-  current.current = { refresh, action, row };
+  current.current = { refresh, action, row, dirty };
   // A change that arrived during an action or while hidden is picked up right after.
   useEffect(() => {
     if (!busy && stale.current) refresh();
@@ -1028,7 +1034,8 @@ function App() {
     if (!enabled || !words?.length) return;
     let active = true;
     const timer = setTimeout(() => {
-      call("captionPreview", { id, edit: { ...edit, words } })
+      // Keep the fallback available when the user resets a dragged caption.
+      call("captionPreview", { id, edit: { ...edit, words, captionY: null } })
         .then((data) => {
           if (active) setStrip({ id, ...data });
         })
@@ -1049,9 +1056,12 @@ function App() {
     to,
     edit?.zoom,
     edit?.logo,
+    edit?.frame,
+    defaults.captions?.y,
     retry,
   ]);
   const track = strip?.id === id ? strip : null;
+  const captionY = edit?.captionY ?? defaults.captions?.y ?? track?.y;
   const caption =
     enabled &&
     pos < to &&
@@ -1283,7 +1293,13 @@ function App() {
       notify(t("playbackFailed", { name: e.name }), "error");
     });
   }
-  const style = edit?.titleStyle;
+  const style = edit?.titleStyle && {
+    x: 50,
+    y: 25,
+    size: 100,
+    ...defaults.title,
+    ...edit.titleStyle,
+  };
   const [label, setLabel] = useState(null);
   const drag = useRef(null);
   const [guide, setGuide] = useState(null);
@@ -1325,12 +1341,21 @@ function App() {
   ]);
   function moveTitle(e) {
     const d = drag.current;
-    if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    if (!d || d.resize || !e.currentTarget.hasPointerCapture(e.pointerId))
+      return;
     const limit = (n) => Math.min(100, Math.max(0, Math.round(n)));
     changeStyle({
       x: snap(limit(d.x + ((e.clientX - d.startX) * 100) / d.w), 50, 2),
       y: snap(limit(d.y + ((e.clientY - d.startY) * 100) / d.h), 50, 2),
     });
+  }
+  // corner handles scale the title around its centre, within the size slider range
+  function resizeTitle(e) {
+    const d = drag.current;
+    if (!d?.resize || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const ratio = Math.hypot(e.clientX - d.cx, e.clientY - d.cy) / d.d0;
+    const size = Math.min(112, Math.max(36, Math.round(d.size * ratio)));
+    if (size !== style.size) changeStyle({ size });
   }
   function revert() {
     setEdit(row.edit);
@@ -1350,11 +1375,47 @@ function App() {
   const LOGO_W = 364,
     LOGO_H = 150,
     LOGO_CENTRE = (1080 - LOGO_W) / 2;
-  const logoAt = edit?.logoPos
-    ? [edit.logoPos.x, edit.logoPos.y]
-    : [edit?.logo === "right" ? 660 : 40, 64];
-  const changeLogo = edit?.logo !== "original",
-    zoom = Math.max(edit?.zoom || 1, changeLogo ? 1.15 : 1);
+  const logoCorner = (logo) => ({ x: logo === "right" ? 660 : 40, y: 64 });
+  const movableLogo = row?.unbranded || edit?.logo !== "original";
+  const cropLogo = !row?.unbranded && edit?.logo !== "original";
+  const zoom = Math.max(edit?.zoom || 1, cropLogo ? 1.15 : 1);
+  const defaultLogo = defaults.logo ?? logoCorner(edit?.logo);
+  const logoAt = movableLogo
+    ? (edit?.logoPos ?? defaultLogo)
+    : logoCorner(edit?.logo);
+  const logoMoved = logoAt.x !== defaultLogo.x || logoAt.y !== defaultLogo.y;
+  const positions = {
+    logo: row && movableLogo && edit?.logo !== "off" && logoAt,
+    captions: row && edit?.subtitles && captionY != null && { y: captionY },
+    title: row &&
+      edit?.overlay &&
+      edit.title.trim() &&
+      style && {
+        x: style.x,
+        y: style.y,
+        size: style.size,
+      },
+  };
+  async function savePosition(name, value = positions[name]) {
+    if (await settings.save({ defaults: { [name]: value } })) {
+      notify(t(value ? "positionSaved" : "positionReset"));
+      revision.current++;
+      current.current.refresh();
+    }
+  }
+  function positionButton(name) {
+    return (
+      <button
+        className="save-position"
+        title={t("savePosition")}
+        aria-label={t("savePosition")}
+        disabled={!positions[name] || !settings.config}
+        onClick={() => savePosition(name)}
+      >
+        <Save />
+      </button>
+    );
+  }
   const notifications = (
     <div className="toasts" aria-live="polite">
       {toasts.map((toast) => {
@@ -1411,7 +1472,11 @@ function App() {
       <header>
         <div className="brand">
           <img src={frog} alt="" />
-          {t("brand")} <b>{t("product")}</b>
+          <span className="brand-frogius">Frogius</span>
+          <span className="brand-gaming">Gaming</span>
+          <span className="brand-clip">
+            <span>{t("product").toUpperCase()}</span>
+          </span>
         </div>
 
         <div className="status">
@@ -1615,7 +1680,7 @@ function App() {
                     style={{
                       transform: final ? "none" : "scale(" + zoom + ")",
                       transformOrigin:
-                        edit.pan + "% " + (changeLogo ? 100 : 50) + "%",
+                        edit.pan + "% " + (cropLogo ? 100 : 50) + "%",
                     }}
                     onLoadedMetadata={() => {
                       if (tab === "captions" && !final) setFocusSpeech(true);
@@ -1651,7 +1716,7 @@ function App() {
                         setGuide("caption");
                         drag.current = {
                           startY: e.clientY,
-                          y: edit.captionY ?? track.y,
+                          y: captionY,
                           h: e.currentTarget.parentElement.clientHeight,
                         };
                       }}
@@ -1683,7 +1748,7 @@ function App() {
                         setGuide(null);
                       }}
                       style={{
-                        top: (edit.captionY ?? track.y) / 19.2 + "%",
+                        top: captionY / 19.2 + "%",
                         transform:
                           edit.captionStyle.effect === "pop"
                             ? "translateY(-50%) scale(" +
@@ -1698,11 +1763,11 @@ function App() {
                   )}
                   {!final && edit.logo !== "off" && (
                     <div
-                      className={"logo" + (changeLogo ? "" : " burned")}
+                      className={"logo" + (movableLogo ? "" : " burned")}
                       title={t("dragLogo")}
                       style={{
-                        left: logoAt[0] / 10.8 + "%",
-                        top: logoAt[1] / 19.2 + "%",
+                        left: logoAt.x / 10.8 + "%",
+                        top: logoAt.y / 19.2 + "%",
                       }}
                       onClick={(e) => e.stopPropagation()}
                       onPointerDown={(e) => {
@@ -1711,12 +1776,13 @@ function App() {
                         setGuide("logo");
                         // the original logo is burned into the picture: grabbing
                         // it swaps in the movable logo (and crops the old one out)
-                        if (!changeLogo) patch({ logo: "left", logoPos: null });
+                        if (!movableLogo)
+                          patch({ logo: "left", logoPos: logoAt });
                         drag.current = {
                           startX: e.clientX,
                           startY: e.clientY,
-                          x: logoAt[0],
-                          y: logoAt[1],
+                          x: logoAt.x,
+                          y: logoAt.y,
                           w: frame.clientWidth,
                           h: frame.clientHeight,
                         };
@@ -1760,11 +1826,8 @@ function App() {
                     label &&
                     edit.overlay &&
                     (!style.seconds || pos < from + style.seconds) && (
-                      <img
-                        className="title"
-                        alt={edit.title}
-                        draggable={false}
-                        src={label.url}
+                      <div
+                        className="title-box"
                         style={{
                           width: label.width / 10.8 + "%",
                           left: style.x + "%",
@@ -1792,7 +1855,43 @@ function App() {
                           drag.current = null;
                           setGuide(null);
                         }}
-                      />
+                      >
+                        <img
+                          className="title"
+                          alt={edit.title}
+                          draggable={false}
+                          src={label.url}
+                        />
+                        {["nw", "ne", "sw", "se"].map((corner) => (
+                          <span
+                            key={corner}
+                            className={"resize " + corner}
+                            aria-hidden="true"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              const box =
+                                e.currentTarget.parentElement.getBoundingClientRect();
+                              const cx = box.left + box.width / 2,
+                                cy = box.top + box.height / 2;
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                              drag.current = {
+                                resize: true,
+                                cx,
+                                cy,
+                                d0: Math.max(
+                                  8,
+                                  Math.hypot(e.clientX - cx, e.clientY - cy),
+                                ),
+                                size: style.size,
+                              };
+                            }}
+                            onPointerMove={resizeTitle}
+                            onLostPointerCapture={() => {
+                              drag.current = null;
+                            }}
+                          />
+                        ))}
+                      </div>
                     )}
                   {guide && (
                     <div className="guides" aria-hidden="true">
@@ -1805,7 +1904,7 @@ function App() {
                           (guide === "caption" ||
                           (guide === "title" && style.x === 50) ||
                           (guide === "logo" &&
-                            logoAt[0] === Math.round(LOGO_CENTRE))
+                            logoAt.x === Math.round(LOGO_CENTRE))
                             ? " on"
                             : "")
                         }
@@ -1816,8 +1915,7 @@ function App() {
                           ((
                             guide === "title"
                               ? style.y === 50
-                              : guide === "caption" &&
-                                (edit.captionY ?? track?.y) === 960
+                              : guide === "caption" && captionY === 960
                           )
                             ? " on"
                             : "")
@@ -2084,6 +2182,7 @@ function App() {
                               {name}
                             </button>
                           ))}
+                          {positionButton("title")}
                         </div>
                         {[
                           ["x", t("horizontal")],
@@ -2155,7 +2254,7 @@ function App() {
                         {t("percent", { value: Math.round(zoom * 100) })}
                       </small>
                       <Slider
-                        min={changeLogo ? 1.15 : 1}
+                        min={cropLogo ? 1.15 : 1}
                         max="2"
                         step=".01"
                         value={zoom}
@@ -2173,20 +2272,32 @@ function App() {
                         onChange={(e) => patch({ pan: +e.target.value })}
                       />
                     </label>
-                    <label>
-                      {t("logoLabel")}
-                      <Dropdown
-                        value={edit.logo}
-                        onChange={(logo) => patch({ logo, logoPos: null })}
-                        options={[
-                          ["original", t("original")],
-                          ["left", t("left")],
-                          ["right", t("right")],
-                          ["off", t("hide")],
-                        ]}
-                      />
-                    </label>
-                    {changeLogo ? (
+                    <div className="line">
+                      <strong>{t("logoLabel")}</strong>
+                      {positionButton("logo")}
+                    </div>
+                    <Dropdown
+                      label={t("logoLabel")}
+                      value={edit.logo}
+                      onChange={(logo) =>
+                        patch({
+                          logo,
+                          logoPos:
+                            defaults.logo && ["left", "right"].includes(logo)
+                              ? logoCorner(logo)
+                              : null,
+                        })
+                      }
+                      options={[
+                        ["original", t(row.unbranded ? "default" : "original")],
+                        ["left", t("left")],
+                        ["right", t("right")],
+                        ["off", t("hide")],
+                      ]}
+                    />
+                    {row.unbranded ? (
+                      edit.logo !== "off" && <p>{t("moveLogo")}</p>
+                    ) : cropLogo ? (
                       <p>
                         {t("removeLogo")}
                         {edit.logo !== "off" && t("moveLogo")}
@@ -2194,7 +2305,7 @@ function App() {
                     ) : (
                       <p>{t("originalLogo")}</p>
                     )}
-                    {edit.logoPos && changeLogo && edit.logo !== "off" && (
+                    {positions.logo && logoMoved && (
                       <button onClick={() => patch({ logoPos: null })}>
                         <RotateCcw />
                         {t("resetLogo")}
@@ -2284,11 +2395,15 @@ function App() {
                         <div className="caption-position">
                           <span>{t("captionPosition")}</span>
                           <button
-                            disabled={edit.captionY == null}
+                            disabled={
+                              edit.captionY == null ||
+                              edit.captionY === defaults.captions?.y
+                            }
                             onClick={() => patch({ captionY: null })}
                           >
-                            {t("automatic")}
+                            {t(defaults.captions ? "default" : "automatic")}
                           </button>
+                          {positionButton("captions")}
                         </div>
                         <CaptionSettings
                           style={edit.captionStyle}
@@ -2410,6 +2525,8 @@ function App() {
       {settings.section ? (
         <SettingsPanel
           settings={settings}
+          positions={positions}
+          savePosition={savePosition}
           languages={languages}
           chooseFolder={chooseFolder}
           busy={busy}

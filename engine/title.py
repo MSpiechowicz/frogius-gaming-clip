@@ -156,7 +156,9 @@ For example choose cyan or lime over red, gold over dark blue. The accent must b
     accent = PALETTE.get(str(result.get("accent", "")).strip().lower())
     if not accent and color_only:
         raise ValueError(t("invalid_accent"))
-    style = dict(title_overlay.DEFAULT, color=accent or title_overlay.DEFAULT["color"])
+    style = title_overlay.style_for({})
+    if accent:
+        style["color"] = accent
     design = str(result.get("design", "")).strip().lower()
     if design in title_overlay.DESIGNS:
         style["design"] = design

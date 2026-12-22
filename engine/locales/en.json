@@ -38,6 +38,7 @@
   "missing_tool": "Missing tool or file — {tool}",
   "clipboard": "Cannot copy. Install wl-copy or xclip.",
   "invalid_settings": "Check the settings and file paths.",
+  "invalid_positions": "Check the default positions and title size.",
   "invalid_language": "Choose English or Polish.",
   "invalid_sources": "Select at least one existing recordings folder.",
   "invalid_brand": "Brand file missing — {name}",

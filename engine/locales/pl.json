@@ -38,6 +38,7 @@
   "missing_tool": "Brak narzędzia lub pliku — {tool}",
   "clipboard": "Nie udało się skopiować. Zainstaluj wl-copy lub xclip.",
   "invalid_settings": "Sprawdź ustawienia i ścieżki plików.",
+  "invalid_positions": "Sprawdź domyślne pozycje i rozmiar tytułu.",
   "invalid_language": "Wybierz język angielski lub polski.",
   "invalid_sources": "Wybierz co najmniej jeden istniejący folder nagrań.",
   "invalid_brand": "Brak pliku marki — {name}",

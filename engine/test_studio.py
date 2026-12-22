@@ -43,6 +43,49 @@ class TestStudio(IsolatedTest):
             edit=dict(self.row["edit"], start=0.1, end=0.8, logo="right"),
         )
 
+    def test_default_positions_on_new_and_saved_clips(self):
+        defaults = dict(logo=dict(x=0, y=1400), captions=dict(y=900),
+                        title=dict(x=70, y=42, size=80))
+        studio.settings_set({"defaults": defaults})
+        self.assertEqual(studio.logo_pos(dict(logo="right", logoPos=None)), (0, 1400))
+        self.assertEqual(studio.caption_y(self.p, dict(captionY=None)), 900)
+        row = studio.run({"op": "list"})[0]
+        edit = row["edit"]
+        self.assertEqual(row["initial"], edit)
+        self.assertEqual(edit["captionY"], 900)
+        self.assertEqual(edit["logoPos"], defaults["logo"])
+        self.assertEqual(edit["titleStyle"], {**studio.title_overlay.DEFAULT, **defaults["title"]})
+
+        studio.run(dict(self.req, op="save", edit=edit))
+        studio.settings_set({"defaults": dict(logo=dict(x=100, y=10), captions=dict(y=440),
+                                              title=dict(x=50, y=67, size=92))})
+        self.assertEqual(studio.run({"op": "list"})[0]["edit"], edit)
+        self.assertEqual(studio.logo_pos(edit), (0, 1400))
+        self.assertEqual(studio.caption_y(self.p, edit), 900)
+        self.assertEqual(studio.title_overlay.style_for(edit), edit["titleStyle"])
+
+    def test_generated_custom_logo_can_be_moved_without_duplication(self):
+        studio.settings_set({"defaults": {"logo": dict(x=100, y=1200)}})
+        dest = self.p.with_name("2-od-0s.mp4")
+        studio.shorts.render(self.p, dest, 0, 0.4, False, 1, portrait=True, titled=False)
+        rows = studio.run({"op": "list"})
+        self.assertEqual(len(rows), 2)
+        row = next(r for r in rows if r["path"] == str(dest))
+        self.assertTrue(row["unbranded"])
+        edit = dict(row["edit"], logoPos=dict(x=100, y=600))
+        result = studio.run(dict(op="export", id=row["id"], edit=edit))
+
+        def logo_pixels(path, y):
+            rgb = sp.check_output([
+                "ffmpeg", "-v", "error", "-i", path, "-frames:v", "1",
+                "-vf", f"crop=150:150:100:{y}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+            ])
+            return sum(g > 100 for g in rgb[1::3])
+
+        self.assertGreater(logo_pixels(dest, 1200), 500)
+        self.assertEqual(logo_pixels(result["export"], 1200), 0)
+        self.assertGreater(logo_pixels(result["export"], 600), 500)
+
     def test_export_with_subtitles(self):
         if not models.installed("whisper"):
             self.skipTest("Requires a local Whisper model")
