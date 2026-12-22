@@ -1,0 +1,214 @@
+from test_support import IsolatedTest
+import tempfile
+from unittest.mock import patch
+from pathlib import Path
+import subprocess as sp
+import studio
+import config
+import models
+
+
+class TestStudio(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        config.update({"output": str(self.root)})
+        folder = self.root / "Replay test"
+        folder.mkdir()
+        (folder / "cuts.json").write_text("[]")
+        self.p = folder / "1-od-0s.mp4"
+        sp.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=blue:s=180x320:r=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                self.p,
+            ],
+            check=True,
+        )
+        self.row = studio.run({"op": "list"})[0]
+        self.req = dict(
+            id=self.row["id"],
+            edit=dict(self.row["edit"], start=0.1, end=0.8, logo="right"),
+        )
+
+    def test_export_with_subtitles(self):
+        if not models.installed("whisper"):
+            self.skipTest("Requires a local Whisper model")
+        edit = dict(self.req["edit"], subtitles=True, overlay=True, title="Test")
+        row = studio.run(dict(self.req, op="export", edit=edit))
+        self.assertGreater(Path(row["export"]).stat().st_size, 0)
+
+    def test_corrected_captions_after_trim(self):
+        words = [
+            dict(word="Przed", start=0, end=0.1),
+            dict(word="Żaba", start=0.1, end=0.3),
+            dict(word="", start=0.3, end=0.4),
+            dict(word="Gra", start=0.4, end=1),
+        ]
+        edit = dict(self.req["edit"], subtitles=True, words=words)
+        studio.run(dict(self.req, op="save", edit=edit))
+        saved = studio.run({"op": "list"})[0]["edit"]
+        self.assertEqual(saved["words"], words)
+        data = studio.run(dict(self.req, op="captionPreview", edit=saved))
+        frames = data["frames"]
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(frames[0]["start"], 0)
+        self.assertEqual(frames[-1]["end"], 0.7)
+        self.assertNotEqual(frames[0]["url"], frames[1]["url"])
+        work = self.root / "render"
+        work.mkdir()
+        studio.export(self.p, saved, work)
+        script = (work / "subs.ass").read_text()
+        self.assertIn("ŻABA", script)
+        self.assertNotIn("PRZED", script)
+        self.assertIn("0:00:00.70", script)
+
+    def test_deleted_words_stay_deleted(self):
+        word = dict(word="Gra", start=0.1, end=0.4)
+        for words in ([word], []):
+            edit = dict(self.req["edit"], subtitles=True, words=words)
+            studio.run(dict(self.req, op="save", edit=edit))
+            saved = studio.run({"op": "list"})[0]["edit"]
+            self.assertEqual(saved["words"], words)
+            preview = studio.run(dict(self.req, op="captionPreview", edit=saved))
+            self.assertEqual(len(preview["frames"]), len(words))
+
+    def test_roundtrip(self):
+        before = self.p.read_bytes()
+        studio.run(dict(self.req, op="save"))
+        row = studio.run({"op": "list"})[0]
+        self.assertEqual(row["edit"], self.req["edit"])
+        export = studio.run(dict(self.req, op="export"))
+        self.assertEqual(self.p.read_bytes(), before)
+        self.assertTrue(Path(export["export"]).with_suffix(".txt").exists())
+        self.assertEqual(len(studio.run({"op": "list"})), 1)
+        self.assertEqual(
+            sp.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v",
+                    "-of",
+                    "csv=p=0",
+                    "-show_entries",
+                    "stream=width,height",
+                    export["export"],
+                ]
+            ).strip(),
+            b"1080,1920",
+        )
+        Path(export["export"]).unlink()
+        self.assertFalse(studio.run({"op": "list"})[0]["export"])
+
+    def test_title(self):
+        edit = dict(self.req["edit"], title="Praca i czekanie", overlay=True)
+        edit["titleStyle"] = dict(
+            studio.title_overlay.DEFAULT,
+            x=50,
+            y=73,
+            size=70,
+            color="#ffdf58",
+            seconds=0.3,
+            design="block",
+        )
+        info = studio.run(dict(op="label", edit=edit))
+        self.assertLessEqual(info["width"], 1080)
+        row = studio.run(dict(self.req, op="export", edit=edit))
+        self.assertEqual(
+            studio.run({"op": "list"})[0]["edit"]["titleStyle"], edit["titleStyle"]
+        )
+
+        def yellow(time):
+            rgb = sp.check_output(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-ss",
+                    time,
+                    "-i",
+                    row["export"],
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "crop=1080:400:0:1200,scale=270:100",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ]
+            )
+            return sum(
+                r > 150 and g > 120 and b < 150
+                for r, g, b in zip(rgb[0::3], rgb[1::3], rgb[2::3])
+            )
+
+        self.assertGreater(yellow("0.1"), 80)
+        self.assertEqual(yellow("0.5"), 0)
+        with self.assertRaises(ValueError):
+            studio.run(
+                dict(self.req, op="save", edit=dict(edit, titleStyle={"x": 110}))
+            )
+
+    def test_designs(self):
+        for name in studio.title_overlay.DESIGNS:
+            for title in ["Frogius Gaming", "Zażółć gęślą jaźń", "W" * 56]:
+                with self.subTest(name=name, title=title):
+                    image = studio.title_overlay.render(
+                        {"title": title, "titleStyle": {"design": name}}
+                    )
+                    self.assertLessEqual(image.width, 1080)
+                    self.assertGreater(image.height, 10)
+
+    def test_invalid_requests(self):
+        for bad in [
+            dict(op="upload"),
+            dict(op="save", id="../test"),
+            dict(op="save", edit=dict(self.req["edit"], end=5)),
+        ]:
+            with self.assertRaises(ValueError):
+                studio.run({**self.req, **bad})
+
+    def test_delete(self):
+        folder = self.p.parent
+        second = folder / "2-od-30s.mp4"
+        second.write_bytes(self.p.read_bytes())
+        (folder / "2-od-30s.txt").write_text("Tytuł\n\nOpis")
+        (folder / "Eksport" / "2-od-30s-1").mkdir(parents=True)
+        (folder / "Eksport" / "1-od-0s-1").mkdir()
+        rows = {r["path"]: r["id"] for r in studio.run({"op": "list"})}
+        moved = []
+
+        def gio(cmd, **_):
+            moved.extend(cmd[3:])
+            return sp.CompletedProcess(cmd, 0)
+
+        with patch.object(studio.sp, "run", gio):
+            studio.run(dict(op="delete", id=rows[str(second)]))
+        self.assertEqual(
+            sorted(Path(m).name for m in moved),
+            ["2-od-30s-1", "2-od-30s.mp4", "2-od-30s.txt"],
+        )
+        self.assertFalse((self.root / "Studio" / rows[str(second)]).exists())
+        self.assertEqual(studio.folders.deleted(self.root), set())
+        moved.clear()
+        second.unlink()
+        with patch.object(studio.sp, "run", gio):
+            studio.run(dict(op="delete", id=rows[str(self.p)]))
+        self.assertEqual(moved, [folder])
+        self.assertEqual(studio.folders.deleted(self.root), {folder.name})

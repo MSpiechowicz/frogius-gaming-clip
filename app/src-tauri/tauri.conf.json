@@ -1,0 +1,25 @@
+{
+  "productName": "Frogius Gaming Clip",
+  "version": "0.1.0",
+  "identifier": "com.frogius.clips",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Frogius Gaming Clip",
+        "width": 1330,
+        "height": 850,
+        "minWidth": 990,
+        "minHeight": 660
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: asset: http://asset.localhost; media-src http://127.0.0.1:* 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "icon": ["icons/icon.png"]
+  }
+}

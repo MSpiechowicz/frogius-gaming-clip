@@ -1,0 +1,2429 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  FolderCog,
+  Languages,
+  Settings,
+  ChevronRight,
+  ChevronDown,
+  CircleCheck,
+  CircleAlert,
+  Info,
+  X,
+  FolderOpen,
+  Search,
+  Scissors,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  History,
+  Save,
+  Download,
+  SlidersHorizontal,
+  Sparkles,
+  Send,
+  Film,
+  Check,
+  Copy,
+  ExternalLink,
+  CloudUpload,
+  LoaderCircle,
+  MonitorPlay,
+  RotateCcw,
+  Trash2,
+  Captions,
+  ArrowDownUp,
+  TriangleAlert,
+  PencilLine,
+  Plus,
+  Crop,
+  CornerDownLeft,
+} from "lucide-react";
+import frog from "../../assets/brand/avatar-bandana-transparent-512.png";
+import mark from "../../assets/brand/frogius-wordmark-orange.svg";
+import designs from "../../engine/designs.json";
+import { LanguageProvider, useLanguage, useT } from "./i18n";
+import { call, missingModel } from "./studio";
+import { SettingsPanel, useSettings, downloadPercent } from "./Settings";
+import "./style.css";
+
+// Words closer than this belong to one phrase; a longer pause keeps
+// later captions tied to the audio when a phrase is retimed.
+const PAUSE = 0.25;
+function phrases(words) {
+  const out = [];
+  let a = 0;
+  for (let k = 1; k <= words.length; k++)
+    if (k === words.length || words[k].start - words[k - 1].end >= PAUSE) {
+      out.push([a, k - 1]);
+      a = k;
+    }
+  return out;
+}
+// Share the phrase time between its words by text length.
+function spread(list, start, end) {
+  const weight = (w) => Math.max(w.word.trim().length, 3);
+  const total = list.reduce((n, w) => n + weight(w), 0);
+  let t = start;
+  return list.map((w) => {
+    const s = t;
+    t += ((end - start) * weight(w)) / total;
+    return { ...w, start: s, end: t };
+  });
+}
+function removeWords(words, drop) {
+  return phrases(words).flatMap(([a, b]) => {
+    const part = words.slice(a, b + 1);
+    const kept = part.filter((_, k) => !drop.has(a + k));
+    if (kept.length === part.length || !kept.length) return kept;
+    return spread(kept, part[0].start, Math.max(...part.map((w) => w.end)));
+  });
+}
+// Split the word at the caret (at), or add an empty word after it (at null),
+// then retime the whole phrase. A following pause gives the new word room.
+function addWord(words, i, at, limit) {
+  const w = words[i];
+  const left = at == null ? w.word : w.word.slice(0, at).trimEnd();
+  const right = at == null ? "" : w.word.slice(at).trimStart();
+  const gap = (words[i + 1]?.start ?? limit) - w.end;
+  const end = w.end + Math.min(Math.max(gap - PAUSE, 0), 0.6);
+  const list = [
+    ...words.slice(0, i),
+    { ...w, word: left },
+    { ...w, word: right, start: w.end, end },
+    ...words.slice(i + 1),
+  ];
+  const [a, b] = phrases(list).find(([a, b]) => a <= i && i <= b);
+  const part = list.slice(a, b + 1);
+  list.splice(
+    a,
+    part.length,
+    ...spread(part, part[0].start, Math.max(...part.map((x) => x.end))),
+  );
+  return { list, focus: left ? i + 1 : i };
+}
+
+const clock = (n) =>
+  [Math.floor(n / 60), Math.floor(n % 60)]
+    .map((i) => String(i).padStart(2, "0"))
+    .join(":");
+const date = (n, locale) =>
+  new Date(n * 1000).toLocaleString(locale, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const sortsFor = (locale) => ({
+  new: (a, b) => b.date - a.date,
+  old: (a, b) => a.date - b.date,
+  az: (a, b) => title(a).localeCompare(title(b), locale, { numeric: true }),
+  za: (a, b) => title(b).localeCompare(title(a), locale, { numeric: true }),
+  long: (a, b) => b.initial.duration - a.initial.duration,
+  short: (a, b) => a.initial.duration - b.initial.duration,
+});
+const folderOf = (r) => r.path.slice(0, r.path.lastIndexOf("/"));
+const title = (r) => r.edit.title || r.name.split(" ·")[0];
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Gameplay frame over a still of the full 1920x1080 recording: drag to move, slider for width.
+function FramePicker({ row, frame, busy, onApply, notify }) {
+  const t = useT();
+  const base = row.framing.frame;
+  const current = frame || base;
+  const [draft, setDraft] = useState(current);
+  const [still, setStill] = useState(null);
+  const box = useRef();
+  useEffect(() => setDraft(current), [row.id, current.x, current.w]);
+  useEffect(() => {
+    let active = true;
+    setStill(null);
+    call("still", { id: row.id })
+      .then((url) => active && setStill(url))
+      .catch((e) => active && notify(e, "error"));
+    return () => {
+      active = false;
+    };
+  }, [row.id]);
+  const clamp = (x, w) => Math.max(0, Math.min(1920 - w, Math.round(x)));
+  function resize(w) {
+    const center = draft.x + draft.w / 2;
+    setDraft({ w, x: clamp(center - w / 2, w) });
+  }
+  function drag(e) {
+    if (busy) return;
+    const rect = box.current.getBoundingClientRect();
+    const scale = 1920 / rect.width;
+    const startX = e.clientX,
+      startFrame = draft;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const move = (ev) =>
+      setDraft({
+        w: startFrame.w,
+        x: clamp(startFrame.x + (ev.clientX - startX) * scale, startFrame.w),
+      });
+    const up = () => {
+      e.target.removeEventListener("pointermove", move);
+      e.target.removeEventListener("pointerup", up);
+    };
+    e.target.addEventListener("pointermove", move);
+    e.target.addEventListener("pointerup", up);
+  }
+  const changed = draft.x !== current.x || draft.w !== current.w;
+  return (
+    <div className="frame-picker">
+      <div className="frame-still" ref={box}>
+        {still ? <img src={still} alt="" /> : <LoaderCircle className="spin" />}
+        <div
+          className="frame-box"
+          role="slider"
+          aria-label={t("framePosition")}
+          aria-valuemin={0}
+          aria-valuemax={1920 - draft.w}
+          aria-valuenow={draft.x}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 64 : 16;
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+              e.preventDefault();
+              setDraft({
+                w: draft.w,
+                x: clamp(
+                  draft.x + (e.key === "ArrowLeft" ? -step : step),
+                  draft.w,
+                ),
+              });
+            }
+          }}
+          onPointerDown={drag}
+          style={{
+            left: (draft.x / 1920) * 100 + "%",
+            width: (draft.w / 1920) * 100 + "%",
+          }}
+        />
+      </div>
+      <label>
+        {t("frameWidth")}{" "}
+        <small>
+          {t("screenWidth", { width: Math.round((draft.w / 1920) * 100) })}
+        </small>
+        <Slider
+          min="888"
+          max="1920"
+          step="2"
+          value={draft.w}
+          disabled={!!busy}
+          onChange={(e) => resize(+e.target.value)}
+        />
+      </label>
+      <p>{t("frameHint")}</p>
+      <div className="line">
+        <button
+          disabled={
+            !!busy || (draft.x === base.x && draft.w === base.w && !frame)
+          }
+          onClick={() => (frame ? onApply(base) : setDraft(base))}
+        >
+          <RotateCcw />
+          {t("default")}
+        </button>
+        <button disabled={!!busy || !changed} onClick={() => onApply(draft)}>
+          <Crop />
+          {t("applyFrame")}
+        </button>
+      </div>
+    </div>
+  );
+}
+function Dropdown({
+  value,
+  options,
+  onChange,
+  icon,
+  className = "",
+  display,
+  label,
+  disabled,
+}) {
+  const [open, setOpen] = useState(false),
+    [active, setActive] = useState(0),
+    [up, setUp] = useState(false);
+  const box = useRef();
+  const index = options.findIndex(([v]) => v === value);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e) => !box.current?.contains(e.target) && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    box.current
+      ?.querySelector("[aria-selected=true]")
+      ?.scrollIntoView({ block: "nearest" });
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  function show() {
+    const rect = box.current.getBoundingClientRect();
+    const room = Math.min(options.length * 38 + 12, 292);
+    setUp(rect.bottom + room > window.innerHeight && rect.top > room);
+    setActive(Math.max(0, index));
+    setOpen(true);
+  }
+  function pick(v) {
+    setOpen(false);
+    if (v !== value) onChange(v);
+  }
+  function key(e) {
+    if (e.key === "Escape" && open) {
+      e.stopPropagation();
+      setOpen(false);
+    } else if (e.key === "Tab") setOpen(false);
+    else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      if (!open) return show();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setActive((a) => (a + step + options.length) % options.length);
+    } else if (open && ["Enter", " "].includes(e.key)) {
+      e.preventDefault();
+      pick(options[active][0]);
+    } else return;
+  }
+  return (
+    <div className={"dropdown " + className} ref={box}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={key}
+      >
+        {icon}
+        <span>
+          {display ?? (index < 0 ? String(value) : options[index][1])}
+        </span>
+        <ChevronDown className="chevron" aria-hidden="true" />
+      </button>
+      {open && (
+        <ul role="listbox" aria-label={label} className={up ? "up" : ""}>
+          {options.map(([v, name], i) => (
+            <li
+              key={v}
+              role="option"
+              aria-selected={v === value}
+              className={i === active ? "active" : ""}
+              onPointerEnter={() => setActive(i)}
+              onClick={() => pick(v)}
+            >
+              <span>{name}</span>
+              {v === value && <Check aria-hidden="true" />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+// Typed seconds: keep the draft while editing, commit on Enter or blur.
+function Seconds({ value, onCommit, label }) {
+  const t = useT();
+  const [draft, setDraft] = useState(null);
+  const commit = () => {
+    const n = parseFloat(String(draft).replace(",", "."));
+    if (draft !== null && Number.isFinite(n)) onCommit(n);
+    setDraft(null);
+  };
+  return (
+    <span className="seconds">
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={draft ?? value.toFixed(2)}
+        onFocus={(e) => {
+          setDraft(value.toFixed(2));
+          e.target.select();
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.target.blur();
+          if (e.key === "Escape") {
+            setDraft(null);
+            setTimeout(() => e.target.blur());
+          }
+        }}
+      />
+      {t("seconds")}
+    </span>
+  );
+}
+function Slider({ min, max, value, ...rest }) {
+  const ratio = Math.max(0, Math.min(1, (value - min) / (max - min || 1)));
+  return (
+    <input
+      {...rest}
+      type="range"
+      min={min}
+      max={max}
+      value={value}
+      style={{ "--fill": ratio * 100 + "%" }}
+    />
+  );
+}
+// Where the on-video title breaks: a click on the gap after a word starts line two.
+function LineSplit({ title, split, change }) {
+  const t = useT();
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return null;
+  const one = split >= words.length;
+  return (
+    <div className="line-split" role="group" aria-label={t("splitTitle")}>
+      <strong>{t("titleLines")}</strong>
+      <div className="split-words">
+        {words.map((word, i) => (
+          <React.Fragment key={i}>
+            <span>{word}</span>
+            {i < words.length - 1 && (
+              <button
+                title={t("startLine")}
+                aria-label={t("lineFrom", { word: words[i + 1] })}
+                aria-pressed={split === i + 1}
+                onClick={() => change(split === i + 1 ? 0 : i + 1)}
+              >
+                <CornerDownLeft aria-hidden="true" />
+              </button>
+            )}
+          </React.Fragment>
+        ))}
+      </div>
+      <div className="positions">
+        <button aria-pressed={!split} onClick={() => change(0)}>
+          {t("auto")}
+        </button>
+        <button aria-pressed={one} onClick={() => change(words.length)}>
+          {t("oneLine")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CaptionSettings({ style, patch, notify }) {
+  const t = useT();
+  const [sample, setSample] = useState("");
+  const [open, setOpen] = useState(false);
+  const change = (x) => patch({ captionStyle: { ...style, ...x } });
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const handle = setTimeout(
+      () =>
+        call("sample", { style })
+          .then((img) => {
+            if (active) setSample(img);
+          })
+          .catch((e) => notify(e, "error")),
+      140,
+    );
+    return () => {
+      active = false;
+      clearTimeout(handle);
+    };
+  }, [open, style]);
+  return (
+    <details
+      className="title-config captions"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <ChevronRight aria-hidden="true" />
+        {t("captionSettings")}
+      </summary>
+      {sample && <img src={sample} alt={t("sample")} />}
+      <label>
+        {t("effect")}
+        <Dropdown
+          value={style.effect}
+          onChange={(effect) => change({ effect })}
+          options={Object.entries({
+            words: t("effect.words"),
+            plain: t("effect.plain"),
+            box: t("effect.box"),
+            glow: t("effect.glow"),
+            pop: t("effect.pop"),
+            single: t("effect.single"),
+          })}
+        />
+      </label>
+      <label>
+        {t("font")}
+        <Dropdown
+          value={style.font}
+          onChange={(font) => change({ font })}
+          options={[
+            "Fredoka",
+            "DejaVu Sans",
+            "Anton",
+            "Righteous",
+            "Bangers",
+            "Bebas Neue",
+            "Rubik Mono One",
+            "Press Start 2P",
+          ].map((font) => [font, t("font." + font)])}
+        />
+      </label>
+      <label>
+        {t("size")}
+        <small>{t("pixels", { value: style.size })}</small>
+        <Slider
+          min={38}
+          max={132}
+          value={style.size}
+          onChange={(e) => change({ size: +e.target.value })}
+        />
+      </label>
+      <div className="colors">
+        {style.effect !== "single" && (
+          <label>
+            {t("text")}
+            <input
+              type="color"
+              value={style.color}
+              onChange={(e) => change({ color: e.target.value })}
+            />
+          </label>
+        )}
+        {style.effect !== "plain" && (
+          <label>
+            {t("highlight")}
+            <input
+              type="color"
+              value={style.accent}
+              onChange={(e) => change({ accent: e.target.value })}
+            />
+          </label>
+        )}
+      </div>
+      <label className="toggle">
+        {t("uppercase")}
+        <input
+          type="checkbox"
+          checked={style.upper}
+          onChange={(e) => change({ upper: e.target.checked })}
+        />
+      </label>
+      <button
+        onClick={() =>
+          call("captionDefaults", { style })
+            .then(() => notify(t("styleSaved")))
+            .catch((e) => notify(e, "error"))
+        }
+      >
+        {t("setDefault")}
+      </button>
+      <p>{t("captionHint")}</p>
+    </details>
+  );
+}
+function App() {
+  const { t, lang, locale } = useLanguage();
+  const sorts = sortsFor(locale);
+  const settings = useSettings(notify);
+  const folder = settings.config?.output ?? "";
+  const openModels = () => settings.open("models");
+  const languages = ["en", "pl"].map((code) => [code, t(code)]);
+  const downloads = settings.models.filter((m) => m.state === "downloading");
+  const progress = downloadPercent(downloads);
+  const revision = useRef(0);
+  const stale = useRef(false);
+  async function chooseFolder() {
+    if (dirty) {
+      notify(t("saveBeforeFolder"), "info");
+      return;
+    }
+    player.current?.pause();
+    setBusy("choose");
+    revision.current++;
+    try {
+      const { path } = await call("pick_folder", { title: t("output") });
+      if (!path || folder === path) return;
+      if (!(await settings.save({ output: path }))) return;
+      setList([]);
+      setId("");
+      setEdit(null);
+      setQuery("");
+      setPreview(false);
+      setPlay(false);
+      setSpeech(null);
+      const items = await call("list");
+      setList(items);
+      if (items.length) {
+        setId(items[0].id);
+        setEdit(items[0].edit);
+        setPos(items[0].edit.start);
+        setTab("clip");
+      }
+      notify(t("newFolder"));
+    } catch (e) {
+      notify(e, "error");
+    } finally {
+      setBusy("");
+    }
+  }
+  const [list, setList] = useState([]),
+    [id, setId] = useState(""),
+    [edit, setEdit] = useState(null),
+    [tab, setTab] = useState("clip");
+  const [busy, setBusy] = useState(""),
+    [toasts, setToasts] = useState([]),
+    [query, setQuery] = useState(""),
+    [loading, setLoading] = useState(true),
+    [sort, setSort] = useState(() =>
+      sorts[localStorage.getItem("sort")]
+        ? localStorage.getItem("sort")
+        : "new",
+    ),
+    [doomed, setDoomed] = useState(null);
+  const confirm = useRef();
+  useEffect(() => {
+    if (doomed) confirm.current?.showModal();
+    else confirm.current?.close();
+  }, [doomed]);
+  async function remove(r) {
+    setDoomed(null);
+    if (busy) return;
+    if (r.id === id) {
+      player.current?.pause();
+      setPlay(false);
+    }
+    setBusy("delete");
+    revision.current++;
+    try {
+      await call("delete", { id: r.id });
+      const items = await call("list");
+      setList(items);
+      if (r.id === id) {
+        const next = items[0];
+        setId(next?.id || "");
+        setEdit(next?.edit || null);
+        setPreview(false);
+        if (next) {
+          setPos(next.edit.start);
+          setTab("clip");
+        }
+      }
+      notify(t("trashed"));
+    } catch (e) {
+      notify(e, "error");
+    } finally {
+      setBusy("");
+    }
+  }
+  const [pos, setPos] = useState(0),
+    [play, setPlay] = useState(false),
+    [mute, setMute] = useState(false),
+    [preview, setPreview] = useState(false);
+  const player = useRef(),
+    timer = useRef(0),
+    current = useRef();
+  const row = list.find((r) => r.id === id),
+    dirty = row && !same(row.edit, edit),
+    ready = row && row.export && same(row.rendered, edit),
+    final = ready && preview;
+  const patch = (x) => {
+    setPreview(false);
+    setEdit((old) => ({ ...old, ...x }));
+  };
+  function dismiss(key) {
+    setToasts((all) => all.filter((t) => t.key !== key));
+  }
+  function notify(m, kind = "ok") {
+    const key = ++timer.current;
+    const text = String(m).replace(/^Error: /, "");
+    setToasts((all) => [
+      ...all.filter((t) => t.text !== text).slice(-3),
+      { key, text, kind },
+    ]);
+    setTimeout(() => dismiss(key), kind === "error" ? 10000 : 6000);
+  }
+  function select(r) {
+    if (!r || busy) return;
+    if (dirty && list.some((item) => item.id === id) && id !== r.id) {
+      notify(t("saveBeforeClip"), "info");
+      return;
+    }
+    if (id === r.id) return;
+    setId(r.id);
+    setEdit(r.edit);
+    setPreview(false);
+    setPos(r.edit.start);
+    setTab("clip");
+  }
+  async function refresh(latest = false) {
+    if (busy || document.hidden) {
+      stale.current = true;
+      return;
+    }
+    stale.current = false;
+    try {
+      const version = revision.current;
+      let items = await call("list");
+      if (version !== revision.current) return;
+      setList(items);
+      if (items.length && (latest || !items.some((r) => r.id === id)))
+        select(items[0]);
+    } catch (e) {
+      notify(e, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+  async function action(op, extra = {}) {
+    if (busy) return;
+    setBusy(op);
+    try {
+      const result = await call(op, { id, edit, ...extra });
+      if (["ai", "design", "color", "reframe"].includes(op)) {
+        player.current?.pause();
+        if (!final) seek(edit.start);
+        patch(result);
+        notify(
+          op === "reframe"
+            ? t("cropChanged")
+            : op === "ai"
+              ? t("checkTitle")
+              : op === "design"
+                ? t("stylePicked", {
+                    name: designs[result.titleStyle.design].name[lang],
+                  })
+                : t("colorPicked"),
+        );
+      } else if (op === "copy") notify(t("copied"));
+      else if (result.id) {
+        setList((l) => l.map((r) => (r.id === id ? result : r)));
+        setEdit(result.edit);
+        if (op === "export") {
+          setPreview(true);
+          setTab("publish");
+          notify(t("exportReady"));
+        } else notify(op === "save" ? t("saved") : result.history[0].label);
+      }
+    } catch (e) {
+      notify(e, "error");
+    } finally {
+      setBusy("");
+    }
+  }
+  current.current = { refresh, action, row };
+  // A change that arrived during an action or while hidden is picked up right after.
+  useEffect(() => {
+    if (!busy && stale.current) refresh();
+  }, [busy]);
+  useEffect(() => {
+    async function start(flag) {
+      if (flag === "--folder") await call("folder");
+      await refresh();
+      if (flag === "--ai")
+        setTimeout(
+          () => current.current.row && current.current.action("ai"),
+          300,
+        );
+      if (flag === "--check-preview") {
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const until = async (test, name) => {
+          for (let i = 0; i < 95; i++) {
+            if (test()) return;
+            await wait(80);
+          }
+          throw Error(name);
+        };
+        let result = "ok";
+        try {
+          await until(
+            () =>
+              player.current?.readyState >= 2 &&
+              document.querySelector(".item img")?.naturalWidth &&
+              document.querySelector(".brand img")?.naturalWidth,
+            "load",
+          );
+          setEdit((e) => ({
+            ...e,
+            title: "Praca i czekanie",
+            overlay: true,
+            subtitles: false,
+            titleStyle: { ...e.titleStyle, seconds: 0 },
+          }));
+          await until(
+            () => document.querySelector("img.title")?.naturalWidth,
+            "title image",
+          );
+          document.querySelector(".title-config").open = true;
+          await until(() => {
+            const images = [...document.querySelectorAll(".designs img")];
+            return (
+              images.length === Object.keys(designs).length &&
+              images.every((img) => img.naturalWidth)
+            );
+          }, "style gallery");
+          const oldSrc = document.querySelector("img.title").src;
+          document.querySelector(".designs button[aria-pressed=false]").click();
+          await until(
+            () => document.querySelector("img.title")?.src !== oldSrc,
+            "change style",
+          );
+
+          for (const input of document.querySelectorAll(
+            "fieldset input:not([type]),.dropdown > button,fieldset input[type=color],.search",
+          )) {
+            if (input.offsetHeight !== 40)
+              throw Error("control height " + input.offsetHeight);
+          }
+          for (const sw of document.querySelectorAll(".toggle input")) {
+            if (sw.offsetWidth !== 36 || sw.offsetHeight !== 20)
+              throw Error("switch size");
+          }
+          document.querySelector(".edit-captions").click();
+          await until(
+            () => document.querySelector(".word-list input")?.offsetHeight,
+            "transcript fields",
+          );
+          let firstWord = document.querySelector(".word-list input");
+          const listBox = firstWord
+            .closest(".word-list")
+            .getBoundingClientRect();
+          const fieldBox = firstWord.getBoundingClientRect();
+          const hintBox = document
+            .querySelector(".transcript small")
+            .getBoundingClientRect();
+          if (
+            !firstWord.value ||
+            fieldBox.width < 150 ||
+            fieldBox.bottom > Math.min(window.innerHeight, listBox.bottom) ||
+            fieldBox.left < listBox.left ||
+            fieldBox.right > listBox.right ||
+            listBox.top < hintBox.bottom ||
+            document.elementFromPoint(
+              fieldBox.x + fieldBox.width / 2,
+              fieldBox.y + fieldBox.height / 2,
+            ) !== firstWord
+          )
+            throw Error(
+              "word not visible " +
+                JSON.stringify({ listBox, fieldBox, hintBox }),
+            );
+          await until(
+            () => document.querySelector(".live-caption")?.naturalWidth,
+            "live captions",
+          );
+          await until(
+            () => document.querySelector(".captions summary"),
+            "caption controls",
+          );
+          document.querySelector(".captions summary").click();
+          await until(
+            () => document.querySelector(".captions img")?.naturalWidth,
+            "caption sample",
+          );
+          document.querySelector("nav button").click();
+          await until(
+            () => document.querySelector(".edit-captions"),
+            "clip tab",
+          );
+          document.querySelector('nav [data-tab="captions"]').click();
+          await until(
+            () => document.querySelector(".word-list input"),
+            "captions tab",
+          );
+          document.querySelector("fieldset .toggle input").click();
+          await until(
+            () => !document.querySelector(".word-list"),
+            "disable captions",
+          );
+          document.querySelector("fieldset .toggle input").click();
+          await until(
+            () => document.querySelector(".live-caption")?.naturalWidth,
+            "re-enable captions",
+          );
+          firstWord = document.querySelector(".word-list input");
+          const beforeEdit = document.querySelector(".live-caption").src;
+          firstWord.focus();
+          Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value",
+          ).set.call(firstWord, "Żaba");
+          firstWord.dispatchEvent(new Event("input", { bubbles: true }));
+          await until(
+            () =>
+              document.querySelector(".live-caption")?.naturalWidth &&
+              document.querySelector(".live-caption").src !== beforeEdit,
+            "edited caption",
+          );
+          const [a, b] = document.querySelectorAll(".trim input[type=range]");
+          if (
+            a.style.getPropertyValue("--fill") !== "0%" ||
+            b.style.getPropertyValue("--fill") !== "100%"
+          )
+            throw Error("trim positions");
+          const v = player.current;
+          v.muted = true;
+          const click = () => document.querySelector(".play").click();
+          const begin = v.currentTime;
+          click();
+          await until(() => v.currentTime > begin + 0.25, "play");
+          click();
+          await until(() => v.paused, "pause");
+          v.currentTime = v.duration * 0.55;
+          await until(() => !v.seeking, "seek");
+          await until(
+            () =>
+              Math.abs(
+                Number(document.querySelector(".controls input").value) -
+                  v.currentTime,
+              ) < 0.08,
+            "seek position",
+          );
+          const mid = v.currentTime;
+          click();
+          await until(() => v.currentTime > mid + 0.3, "resume");
+          click();
+          await until(() => v.paused, "second pause");
+          v.currentTime = 0;
+          await until(() => !v.seeking, "rewind");
+          click();
+          await until(
+            () => v.currentTime > Math.min(5, v.duration * 0.5),
+            "replay",
+          );
+          click();
+          await wait(250);
+          if (document.querySelector("[role=status]"))
+            throw Error("notification");
+          const rows = () => document.querySelectorAll(".word-list input");
+          const count = rows().length;
+          document.querySelector(".delete-word").click();
+          await until(() => rows().length === count - 1, "delete word");
+          if (rows().length) {
+            const field = rows()[0];
+            const remaining = Array.from(rows())
+              .slice(1)
+              .filter((el) => el.value.trim()).length;
+            Object.getOwnPropertyDescriptor(
+              HTMLInputElement.prototype,
+              "value",
+            ).set.call(field, "");
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+            await until(
+              () => document.querySelector(".delete-skipped:enabled"),
+              "skipped word",
+            );
+            document.querySelector(".delete-skipped").click();
+            await until(
+              () => rows().length === remaining,
+              "delete skipped words",
+            );
+          }
+          if (rows().length) {
+            const list = document.querySelector(".word-list");
+            const bin = document
+              .querySelector(".delete-word")
+              .getBoundingClientRect();
+            if (list.getBoundingClientRect().right - bin.right < 12)
+              throw Error("scrollbar over bin");
+            const n = rows().length;
+            const set = (el, text) => {
+              Object.getOwnPropertyDescriptor(
+                HTMLInputElement.prototype,
+                "value",
+              ).set.call(el, text);
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+            };
+            set(rows()[0], "ab cd");
+            await until(() => rows()[0].value === "ab cd", "type phrase");
+            rows()[0].focus();
+            rows()[0].setSelectionRange(2, 2);
+            rows()[0].dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+            );
+            await until(
+              () =>
+                rows().length === n + 1 &&
+                rows()[0].value === "ab" &&
+                rows()[1].value === "cd",
+              "split word",
+            );
+            document.querySelector(".insert-word").click();
+            await until(
+              () => rows().length === n + 2 && !rows()[1].value,
+              "insert word",
+            );
+          }
+        } catch (e) {
+          const v = player.current;
+          result = JSON.stringify([
+            e.message,
+            v?.videoWidth,
+            v?.networkState,
+            v?.currentTime,
+            v?.readyState,
+            v?.error?.message,
+            document.querySelector("[role=status]")?.innerText,
+          ]);
+        }
+        invoke("probe", { result });
+      }
+    }
+    invoke("startup")
+      .then(start)
+      .catch((e) => notify(e, "error"));
+    // The Rust side watches the clip folder and emits "library" on every change.
+    const changed = listen("library", () => current.current.refresh());
+    const back = () => stale.current && current.current.refresh();
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    const poll = setInterval(() => current.current.refresh(), 60000);
+    const listener = listen("shortcut", ({ payload }) => {
+      if (payload === "--folder")
+        call("folder").catch((e) => notify(e, "error"));
+      else if (payload === "--ai" && current.current.row)
+        current.current.action("ai");
+      else current.current.refresh(payload === "--latest");
+    });
+    return () => {
+      clearInterval(poll);
+      listener.then((fn) => fn());
+      changed.then((fn) => fn());
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, []);
+  const from = final ? 0 : edit?.start || 0,
+    to = final ? edit.end - edit.start : edit?.end || 0;
+  const [speech, setSpeech] = useState(null);
+  const [strip, setStrip] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const enabled = !!(row && edit?.subtitles && !final);
+  const words = edit?.words ?? (speech?.id === id ? speech.words : null);
+  const needsSpeech = enabled && !words && !settings.loading;
+  const whisperReady = settings.models.some(
+    (m) => m.id === "whisper" && m.installed,
+  );
+  useEffect(() => {
+    if (!needsSpeech) return;
+    setSpeech(null);
+    let active = true;
+    call("transcript", { id })
+      .then((words) => {
+        if (active) setSpeech({ id, words });
+      })
+      .catch((error) => {
+        if (active) setSpeech({ id, error: String(error) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [needsSpeech, id, retry, whisperReady]);
+  useEffect(() => {
+    setStrip(null);
+    if (!enabled || !words?.length) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      call("captionPreview", { id, edit: { ...edit, words } })
+        .then((data) => {
+          if (active) setStrip({ id, ...data });
+        })
+        .catch((error) => {
+          if (active) setStrip({ id, error: String(error) });
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [
+    enabled,
+    id,
+    words,
+    edit?.captionStyle,
+    from,
+    to,
+    edit?.zoom,
+    edit?.logo,
+    retry,
+  ]);
+  const track = strip?.id === id ? strip : null;
+  const caption =
+    enabled &&
+    pos < to &&
+    track?.frames?.find((f) => pos - from >= f.start && pos - from < f.end);
+  const captionError =
+    track?.error || (!words && speech?.id === id && speech.error);
+  const modelError = missingModel(captionError, lang);
+  const modelHelp = enabled && modelError && (
+    <div role="alert">
+      {modelError}
+      <button onClick={openModels}>{t("openSettings")}</button>
+    </div>
+  );
+  function jumpToWord(w) {
+    player.current?.pause();
+    seek(
+      Math.min(
+        to,
+        Math.max(from, w.start) +
+          Math.min(0.03, (w.end - Math.max(from, w.start)) / 2),
+      ),
+    );
+  }
+  const [focusSpeech, setFocusSpeech] = useState(false);
+  function openCaptions() {
+    player.current?.pause();
+    setTab("captions");
+    setPreview(false);
+    if (!edit.subtitles) patch({ subtitles: true });
+    setFocusSpeech(true);
+  }
+  useEffect(() => {
+    if (!focusSpeech) return;
+    if (tab !== "captions" || !enabled) {
+      setFocusSpeech(false);
+      return;
+    }
+    if (!words || !player.current?.readyState) return;
+    const visible = words.filter(
+      (w) => w.end > from && w.start < to && w.end > w.start && w.word.trim(),
+    );
+    const target =
+      visible.find((w) => w.start <= pos && pos < w.end) ??
+      visible.find((w) => w.start >= pos) ??
+      visible[0];
+    if (target) {
+      jumpToWord(target);
+      const input = document.querySelector(
+        `.word-list input[data-word="${words.indexOf(target)}"]`,
+      );
+      if (input)
+        input.parentElement.parentElement.scrollTop =
+          input.parentElement.offsetTop;
+    }
+    setFocusSpeech(false);
+  }, [focusSpeech, tab, enabled, words, from, to, pos]);
+  const showWords = tab === "captions" && enabled && !!words;
+  const activeWord = showWords
+    ? words.findIndex((w) => pos >= w.start && pos < w.end)
+    : -1;
+  const skipped = showWords
+    ? words.filter(
+        (w) =>
+          w.end > from && w.start < to && w.end > w.start && !w.word.trim(),
+      )
+    : [];
+  const [focusWord, setFocusWord] = useState(null);
+  useEffect(() => {
+    if (focusWord == null) return;
+    const input = document.querySelector(
+      `.word-list input[data-word="${focusWord}"]`,
+    );
+    if (input) {
+      input.focus();
+      input.setSelectionRange(0, 0);
+    }
+    setFocusWord(null);
+  }, [focusWord, words]);
+  function insertWord(i, at) {
+    const { list, focus } = addWord(words, i, at, to);
+    patch({ words: list });
+    setFocusWord(focus);
+  }
+  const wordList = React.useMemo(
+    () =>
+      showWords && (
+        <div className="word-list">
+          {words.map(
+            (w, i) =>
+              w.end > from &&
+              w.start < to &&
+              w.end > w.start && (
+                <React.Fragment key={i}>
+                  <div className={activeWord === i ? "speaking" : ""}>
+                    <button onClick={() => jumpToWord(w)} title={t("jumpWord")}>
+                      {clock(w.start)}.{Math.floor(w.start * 10) % 10}
+                    </button>
+                    <input
+                      data-word={i}
+                      aria-label={t("word", { number: i + 1 })}
+                      value={w.word}
+                      maxLength={120}
+                      placeholder={t("skipped")}
+                      onFocus={() => jumpToWord(w)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter" || e.nativeEvent.isComposing)
+                          return;
+                        e.preventDefault();
+                        const at = e.target.selectionStart;
+                        insertWord(i, at >= w.word.length ? null : at);
+                      }}
+                      onChange={(e) =>
+                        patch({
+                          words: words.map((item, k) =>
+                            k === i
+                              ? {
+                                  ...item,
+                                  word: e.target.value,
+                                }
+                              : item,
+                          ),
+                        })
+                      }
+                    />
+                    <button
+                      className="delete-word"
+                      title={t("deleteWord")}
+                      aria-label={t("deleteEntry", { number: i + 1 })}
+                      onClick={() =>
+                        patch({ words: removeWords(words, new Set([i])) })
+                      }
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                  <span className="insert-gap">
+                    <button
+                      className="insert-word"
+                      title={t("insertBelow")}
+                      aria-label={t("insertAfter", { number: i + 1 })}
+                      onClick={() => insertWord(i, null)}
+                    >
+                      <Plus /> {t("insertWord")}
+                    </button>
+                  </span>
+                </React.Fragment>
+              ),
+          )}
+        </div>
+      ),
+    [showWords, words, from, to, activeWord, t],
+  );
+  const frame = final ? null : edit?.frame || null;
+  const file = final
+    ? row.export
+    : row?.source && row.source + (frame ? "#" + frame.x + "x" + frame.w : "");
+  const [media, setMedia] = useState(null);
+  useEffect(() => {
+    if (!file) return;
+    let active = true;
+    invoke("preview", { id, export: !!final, frame })
+      .then((url) => {
+        if (active) setMedia({ file, url });
+      })
+      .catch((e) => {
+        if (active) notify(e, "error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [file]);
+  useEffect(() => {
+    if (!play) return;
+    let frame;
+    const update = () => {
+      const v = player.current;
+      if (!v || v.paused) return;
+      if (!v.seeking) {
+        setPos(Math.min(to, v.currentTime));
+        if (v.currentTime >= to) {
+          v.pause();
+          return;
+        }
+      }
+      frame = requestAnimationFrame(update);
+    };
+    frame = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frame);
+  }, [play, to]);
+  function seek(v) {
+    if (player.current) {
+      player.current.currentTime = Math.min(v, player.current.duration || v);
+      setPos(v);
+    }
+  }
+  useEffect(() => {
+    function key(e) {
+      if (
+        !row ||
+        busy ||
+        settings.section ||
+        doomed ||
+        e.target.matches("input,textarea,select,button")
+      )
+        return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        toggle();
+      }
+      if (e.ctrlKey && e.key === "s") {
+        e.preventDefault();
+        action("save");
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  function toggle() {
+    const p = player.current;
+    if (!p || !p.src) return;
+    if (!p.paused) return p.pause();
+    if (p.currentTime >= to - 0.05 || p.currentTime < from) seek(from);
+    p.play().catch((e) => {
+      if (
+        player.current !== p ||
+        (e.name === "AbortError" && p.paused && !p.error)
+      )
+        return;
+      notify(t("playbackFailed", { name: e.name }), "error");
+    });
+  }
+  const style = edit?.titleStyle;
+  const [label, setLabel] = useState(null);
+  const drag = useRef(null);
+  const [guide, setGuide] = useState(null);
+  // snap to the centre within this many percent / 1920-px units
+  const snap = (n, centre, near) => (Math.abs(n - centre) <= near ? centre : n);
+  const changeStyle = (values) => {
+    patch({ titleStyle: { ...style, ...values } });
+    if (!play && !final && style.seconds && pos >= from + style.seconds)
+      seek(from);
+  };
+  useEffect(() => {
+    if (!edit?.overlay || !edit.title.trim() || !style) {
+      setLabel(null);
+      return;
+    }
+    let active = true;
+    const handle = setTimeout(
+      () =>
+        call("label", { edit: { title: edit.title, titleStyle: style } })
+          .then((data) => {
+            if (active) setLabel(data);
+          })
+          .catch((e) => {
+            if (active) notify(e, "error");
+          }),
+      90,
+    );
+    return () => {
+      active = false;
+      clearTimeout(handle);
+    };
+  }, [
+    edit?.title,
+    edit?.overlay,
+    style?.size,
+    style?.color,
+    style?.design,
+    style?.split,
+  ]);
+  function moveTitle(e) {
+    const d = drag.current;
+    if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const limit = (n) => Math.min(100, Math.max(0, Math.round(n)));
+    changeStyle({
+      x: snap(limit(d.x + ((e.clientX - d.startX) * 100) / d.w), 50, 2),
+      y: snap(limit(d.y + ((e.clientY - d.startY) * 100) / d.h), 50, 2),
+    });
+  }
+  function revert() {
+    setEdit(row.edit);
+    setPreview(false);
+    seek(row.edit.start);
+  }
+  // clips cut from the same recording share its folder; number them only then
+  const recordings = {};
+  for (const r of list)
+    recordings[folderOf(r)] = (recordings[folderOf(r)] || 0) + 1;
+  const filtered = list
+    .filter((r) =>
+      (r.name + " " + r.edit.title).toLowerCase().includes(query.toLowerCase()),
+    )
+    .sort(sorts[sort]);
+  // logo group added by the editor, in 1080×1920 px (mirrors LOGO_W/H in studio.py)
+  const LOGO_W = 364,
+    LOGO_H = 150,
+    LOGO_CENTRE = (1080 - LOGO_W) / 2;
+  const logoAt = edit?.logoPos
+    ? [edit.logoPos.x, edit.logoPos.y]
+    : [edit?.logo === "right" ? 660 : 40, 64];
+  const changeLogo = edit?.logo !== "original",
+    zoom = Math.max(edit?.zoom || 1, changeLogo ? 1.15 : 1);
+  const notifications = (
+    <div className="toasts" aria-live="polite">
+      {toasts.map((toast) => {
+        const missing =
+          toast.kind === "error" && missingModel(toast.text, lang);
+        return (
+          <div
+            key={toast.key}
+            role="status"
+            className={"toast " + toast.kind}
+            onClick={() => dismiss(toast.key)}
+          >
+            {toast.kind === "error" ? (
+              <CircleAlert />
+            ) : toast.kind === "info" ? (
+              <Info />
+            ) : (
+              <CircleCheck />
+            )}
+            <span>{missing || toast.text}</span>
+            {missing && (
+              <button onClick={openModels}>{t("openSettings")}</button>
+            )}
+            <button className="bare close" aria-label={t("close")}>
+              <X />
+            </button>
+          </div>
+        );
+      })}
+      {busy && (
+        <div className="toast busy">
+          <LoaderCircle className="spin" />
+          <span>
+            {busy === "ai"
+              ? t("busy.ai")
+              : ["design", "color"].includes(busy)
+                ? t("busy.design")
+                : busy === "export"
+                  ? t("busy.export")
+                  : busy === "reframe"
+                    ? t("busy.reframe")
+                    : busy === "delete"
+                      ? t("busy.delete")
+                      : busy === "save"
+                        ? t("busy.save")
+                        : t("busy.other")}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <img src={frog} alt="" />
+          {t("brand")} <b>{t("product")}</b>
+        </div>
+
+        <div className="status">
+          {dirty && (
+            <div className="unsaved" role="note">
+              <PencilLine />
+              <span>
+                <strong>{t("unsaved")}</strong>
+                <small>{t("unsavedHint")}</small>
+              </span>
+              <button className="bare" onClick={revert}>
+                <RotateCcw />
+                {t("undo")}
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="actions">
+          {downloads.length > 0 && (
+            <button
+              className="model-progress"
+              onClick={openModels}
+              title={t("models")}
+              aria-label={t("downloading", {
+                progress,
+              })}
+            >
+              <Download />
+              {t("percent", { value: progress })}
+            </button>
+          )}
+          <Dropdown
+            className="language"
+            label={t("language") + " · " + t(lang)}
+            icon={<Languages />}
+            value={lang}
+            display={lang.toUpperCase()}
+            options={languages}
+            onChange={settings.changeLanguage}
+            disabled={!settings.config || settings.switching}
+          />
+          <button
+            className="settings-button"
+            title={t("settings")}
+            aria-label={t("settings")}
+            aria-haspopup="dialog"
+            onClick={() => settings.open("language")}
+          >
+            <Settings />
+          </button>
+          <button
+            disabled={!row || !!busy || !dirty}
+            onClick={() => action("save")}
+          >
+            <Save />
+            {t("save")}
+          </button>
+          <button
+            className="primary"
+            disabled={!row || !!busy}
+            onClick={() => action("export")}
+          >
+            <Download />
+            {t("exportMp4")}
+          </button>
+        </div>
+      </header>
+      <main inert={!!busy}>
+        <aside>
+          <div className="line">
+            <h2>
+              {t("library")}{" "}
+              <small title={t("clipCount", { count: list.length })}>
+                {list.length}
+              </small>
+            </h2>
+            <button
+              title={t("openLibrary")}
+              className="bare"
+              onClick={() => action("folder")}
+            >
+              <FolderOpen />
+            </button>
+          </div>
+          <label className="search">
+            <Search />
+            <input
+              aria-label={t("search")}
+              placeholder={t("search")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <Dropdown
+            className="sort"
+            icon={<ArrowDownUp />}
+            value={sort}
+            onChange={(v) => {
+              setSort(v);
+              localStorage.setItem("sort", v);
+            }}
+            label={t("sort")}
+            options={Object.keys(sorts).map((key) => [key, t("sort." + key)])}
+          />
+          <div className="items">
+            {filtered.map((r) => (
+              <div
+                key={r.id}
+                className={"entry " + (r.id === id ? "active" : "")}
+              >
+                <button
+                  className={"item " + (r.id === id ? "active" : "")}
+                  onClick={() => select(r)}
+                >
+                  <img src={r.thumb} alt="" />
+                  <div>
+                    <strong>{title(r)}</strong>
+                    <span>
+                      {date(r.date, locale)}
+                      {(recordings[folderOf(r)] || 0) > 1 &&
+                        t("recordingNumber", {
+                          number: r.name.split(" ·").at(-1),
+                        })}
+                    </span>
+                    <em>
+                      {clock(r.initial.duration)} {r.export ? t("mp4") : ""}
+                    </em>
+                  </div>
+                </button>
+                <button
+                  className="bare remove"
+                  title={t("deleteClip")}
+                  aria-label={t("deleteNamedClip", { name: title(r) })}
+                  onClick={() => setDoomed(r)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+            {!filtered.length && (
+              <p>
+                {loading
+                  ? t("loading")
+                  : list.length
+                    ? t("noResults")
+                    : t("noRecordings")}
+              </p>
+            )}
+          </div>
+          <button
+            className="footer"
+            onClick={chooseFolder}
+            title={t("folderTitle", { folder })}
+          >
+            <FolderCog />
+            <div>
+              {t("saveFolder")}
+              <strong dir="rtl">
+                <bdi dir="ltr">{folder}</bdi>
+              </strong>
+            </div>
+          </button>
+        </aside>
+        {!row || !edit ? (
+          <section className="empty">
+            <Film />
+            <h2>{loading ? t("loadingClips") : t("empty")}</h2>
+          </section>
+        ) : (
+          <>
+            <section className="center">
+              <div className="line top">
+                <span>
+                  <MonitorPlay /> {final ? t("export") : t("preview")}{" "}
+                  <em>{t("aspect")}</em>
+                </span>
+                {ready && (
+                  <button onClick={() => setPreview(!preview)}>
+                    {final ? t("showProject") : t("showExport")}
+                  </button>
+                )}
+                <button
+                  title={t("playOutside")}
+                  className="bare"
+                  onClick={() => action("play")}
+                >
+                  <ExternalLink />
+                </button>
+              </div>
+              <div className="stage">
+                <div className="frame" onClick={toggle}>
+                  <video
+                    key={id + !!final}
+                    ref={player}
+
+                    playsInline
+                    muted={mute}
+                    preload="auto"
+                    poster={row.thumb}
+                    src={media?.file === file ? media.url : undefined}
+                    style={{
+                      transform: final ? "none" : "scale(" + zoom + ")",
+                      transformOrigin:
+                        edit.pan + "% " + (changeLogo ? 100 : 50) + "%",
+                    }}
+                    onLoadedMetadata={() => {
+                      if (tab === "captions" && !final) setFocusSpeech(true);
+                      if (from > 0) seek(from);
+                      else setPos(0);
+                    }}
+                    onPlay={() => setPlay(true)}
+                    onPause={() => setPlay(false)}
+                    onEnded={() => {
+                      setPlay(false);
+                      setPos(to);
+                    }}
+                    onTimeUpdate={(e) => {
+                      if (e.target.seeking) return;
+                      let t = e.target.currentTime;
+                      setPos(
+                        e.target.ended || t >= to ? to : Math.max(from, t),
+                      );
+                      if (t >= to && !e.target.paused) e.target.pause();
+                    }}
+                    onError={() => notify(t("videoFailed"), "error")}
+                  />
+                  {caption && (
+                    <img
+                      className="live-caption"
+                      alt=""
+                      title={t("dragCaptions")}
+                      draggable={false}
+                      src={caption.url}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        setGuide("caption");
+                        drag.current = {
+                          startY: e.clientY,
+                          y: edit.captionY ?? track.y,
+                          h: e.currentTarget.parentElement.clientHeight,
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        const d = drag.current;
+                        if (
+                          !d ||
+                          !e.currentTarget.hasPointerCapture(e.pointerId)
+                        )
+                          return;
+                        patch({
+                          captionY: snap(
+                            Math.min(
+                              1770,
+                              Math.max(
+                                100,
+                                Math.round(
+                                  d.y + ((e.clientY - d.startY) * 1920) / d.h,
+                                ),
+                              ),
+                            ),
+                            960,
+                            24,
+                          ),
+                        });
+                      }}
+                      onLostPointerCapture={() => {
+                        drag.current = null;
+                        setGuide(null);
+                      }}
+                      style={{
+                        top: (edit.captionY ?? track.y) / 19.2 + "%",
+                        transform:
+                          edit.captionStyle.effect === "pop"
+                            ? "translateY(-50%) scale(" +
+                              Math.min(
+                                1,
+                                0.9 + (pos - from - caption.start) / 0.9,
+                              ) +
+                              ")"
+                            : "translateY(-50%)",
+                      }}
+                    />
+                  )}
+                  {!final && edit.logo !== "off" && (
+                    <div
+                      className={"logo" + (changeLogo ? "" : " burned")}
+                      title={t("dragLogo")}
+                      style={{
+                        left: logoAt[0] / 10.8 + "%",
+                        top: logoAt[1] / 19.2 + "%",
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        const frame = e.currentTarget.parentElement;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        setGuide("logo");
+                        // the original logo is burned into the picture: grabbing
+                        // it swaps in the movable logo (and crops the old one out)
+                        if (!changeLogo) patch({ logo: "left", logoPos: null });
+                        drag.current = {
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          x: logoAt[0],
+                          y: logoAt[1],
+                          w: frame.clientWidth,
+                          h: frame.clientHeight,
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        const d = drag.current;
+                        if (
+                          !d ||
+                          !e.currentTarget.hasPointerCapture(e.pointerId)
+                        )
+                          return;
+                        const clamp = (n, max) =>
+                          Math.min(max, Math.max(0, Math.round(n)));
+                        patch({
+                          logoPos: {
+                            x: snap(
+                              clamp(
+                                d.x + ((e.clientX - d.startX) * 1080) / d.w,
+                                1080 - LOGO_W,
+                              ),
+                              Math.round(LOGO_CENTRE),
+                              16,
+                            ),
+                            y: clamp(
+                              d.y + ((e.clientY - d.startY) * 1920) / d.h,
+                              1920 - LOGO_H,
+                            ),
+                          },
+                        });
+                      }}
+                      onLostPointerCapture={() => {
+                        drag.current = null;
+                        setGuide(null);
+                      }}
+                    >
+                      <img src={frog} draggable={false} alt="" />
+                      <img src={mark} draggable={false} alt="" />
+                    </div>
+                  )}
+                  {!final &&
+                    label &&
+                    edit.overlay &&
+                    (!style.seconds || pos < from + style.seconds) && (
+                      <img
+                        className="title"
+                        alt={edit.title}
+                        draggable={false}
+                        src={label.url}
+                        style={{
+                          width: label.width / 10.8 + "%",
+                          left: style.x + "%",
+                          top: style.y + "%",
+                          transform:
+                            "translate(-" + style.x + "%,-" + style.y + "%)",
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => {
+                          const el = e.currentTarget,
+                            frame = el.parentElement;
+                          el.setPointerCapture(e.pointerId);
+                          setGuide("title");
+                          drag.current = {
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            x: style.x,
+                            y: style.y,
+                            w: frame.clientWidth - el.clientWidth,
+                            h: frame.clientHeight - el.clientHeight,
+                          };
+                        }}
+                        onPointerMove={moveTitle}
+                        onLostPointerCapture={() => {
+                          drag.current = null;
+                          setGuide(null);
+                        }}
+                      />
+                    )}
+                  {guide && (
+                    <div className="guides" aria-hidden="true">
+                      <div className="safe">
+                        <span>{t("safeZone")}</span>
+                      </div>
+                      <i
+                        className={
+                          "v" +
+                          (guide === "caption" ||
+                          (guide === "title" && style.x === 50) ||
+                          (guide === "logo" &&
+                            logoAt[0] === Math.round(LOGO_CENTRE))
+                            ? " on"
+                            : "")
+                        }
+                      />
+                      <i
+                        className={
+                          "h" +
+                          ((
+                            guide === "title"
+                              ? style.y === 50
+                              : guide === "caption" &&
+                                (edit.captionY ?? track?.y) === 960
+                          )
+                            ? " on"
+                            : "")
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="controls">
+                <button
+                  className="play"
+                  title={t("playPause")}
+                  onClick={toggle}
+                >
+                  {play ? <Pause /> : <Play />}
+                </button>
+                <time>
+                  {t("playTime", {
+                    position: clock(Math.max(0, pos - from)),
+                    duration: clock(to - from),
+                  })}
+                </time>
+                <Slider
+                  aria-label={t("playPosition")}
+                  min={from}
+                  max={to}
+                  step="any"
+                  value={pos}
+                  onChange={(e) => seek(+e.target.value)}
+                />
+                <button
+                  className="bare"
+                  title={t("sound")}
+                  onClick={() => setMute(!mute)}
+                >
+                  {mute ? <VolumeX /> : <Volume2 />}
+                </button>
+              </div>
+              <div className="trim">
+                <div className="line">
+                  <span>
+                    <Scissors />
+                    {t("trim")}
+                  </span>
+                  <em>
+                    {(edit.end - edit.start).toFixed(1)} {t("seconds")}
+                  </em>
+                </div>
+                {["start", "end"].map((key, i) => {
+                  const trim = (value) => {
+                    let t = Math.min(row.initial.duration, Math.max(0, value));
+                    t = i
+                      ? Math.max(edit.start + 0.1, t)
+                      : Math.min(edit.end - 0.1, t);
+                    patch({ [key]: t });
+                    player.current?.pause();
+                    if (!final) seek(t);
+                  };
+                  return (
+                    <div className="trim-row" key={key}>
+                      <span>{t(key)}</span>
+                      <Slider
+                        aria-label={t(key)}
+                        min={0}
+                        step="any"
+                        max={row.initial.duration}
+                        value={edit[key]}
+                        onChange={(e) => trim(+e.target.value)}
+                      />
+                      <Seconds
+                        label={t("inSeconds", { label: t(key) })}
+                        value={edit[key]}
+                        onCommit={trim}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+            <article>
+              <nav>
+                {[
+                  ["clip", SlidersHorizontal],
+                  ["captions", Captions],
+                  ["publish", Send],
+                  ["history", History],
+                ].map(([label, Icon]) => (
+                  <button
+                    key={label}
+                    data-tab={label}
+                    onClick={() =>
+                      label === "captions" ? openCaptions() : setTab(label)
+                    }
+                    className={tab === label ? "selected" : ""}
+                  >
+                    <Icon />
+                    {t("tab." + label)}
+                  </button>
+                ))}
+              </nav>
+              <fieldset key={tab} disabled={!!busy}>
+                {tab === "clip" ? (
+                  <>
+                    <div className="line">
+                      <h2>{t("content")}</h2>
+                      <button className="ai" onClick={() => action("ai")}>
+                        <Sparkles />
+                        {t("generate")}
+                      </button>
+                    </div>
+                    <label>
+                      {t("title")}{" "}
+                      <small>
+                        {t("titleLength", {
+                          count: edit.title.length,
+                          limit: 56,
+                        })}
+                      </small>
+                      <input
+                        maxLength={56}
+                        placeholder={t("addTitle")}
+                        value={edit.title}
+                        onChange={(e) =>
+                          patch({
+                            title: e.target.value,
+                            overlay: edit.title ? edit.overlay : true,
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      {t("description")}
+                      <textarea
+                        maxLength={4000}
+                        placeholder={t("addDescription")}
+                        value={edit.description}
+                        onChange={(e) => patch({ description: e.target.value })}
+                      />
+                    </label>
+                    <label className="toggle">
+                      {t("overlay")}
+                      <input
+                        type="checkbox"
+                        checked={edit.overlay}
+                        onChange={(e) => {
+                          if (e.target.checked) seek(from);
+                          patch({ overlay: e.target.checked });
+                        }}
+                      />
+                    </label>
+                    {edit.overlay && style && (
+                      <LineSplit
+                        title={edit.title}
+                        split={style.split || 0}
+                        change={(split) => changeStyle({ split })}
+                      />
+                    )}
+                    {edit.overlay && style && (
+                      <details className="title-config">
+                        <summary
+                          onClick={(e) => {
+                            if (!e.currentTarget.parentElement.open) {
+                              setPreview(false);
+                              player.current?.pause();
+                              seek(from);
+                            }
+                          }}
+                        >
+                          <ChevronRight aria-hidden="true" />
+                          {t("titleSettings")}
+                        </summary>
+                        <div className="design-head">
+                          <strong>
+                            {designs[style.design]?.name[lang] || t("brand")}
+                          </strong>
+                          <button
+                            className="ai"
+                            onClick={() => action("design")}
+                          >
+                            <Sparkles />
+                            {t("matchStyle")}
+                          </button>
+                        </div>
+                        <div
+                          className="designs"
+                          role="group"
+                          aria-label={t("styles")}
+                        >
+                          {Object.entries(designs).map(([key, { name }]) => (
+                            <button
+                              key={key}
+                              aria-pressed={key === style.design}
+                              onClick={() =>
+                                changeStyle({
+                                  design: key,
+                                  autoDesign: false,
+                                  ...(key === "frogius"
+                                    ? { color: "#5ad15e", autoColor: false }
+                                    : {}),
+                                })
+                              }
+                            >
+                              <img src={"/designs/" + key + ".png"} alt="" />
+                              {name[lang] ?? name.en}
+                            </button>
+                          ))}
+                        </div>
+                        <label className="toggle">
+                          {t("autoDesign")}
+                          <input
+                            type="checkbox"
+                            checked={style.autoDesign}
+                            onChange={(e) =>
+                              changeStyle({ autoDesign: e.target.checked })
+                            }
+                          />
+                        </label>
+                        <label className="toggle">
+                          {t("autoColor")}
+                          <input
+                            type="checkbox"
+                            checked={style.autoColor}
+                            onChange={(e) =>
+                              changeStyle({ autoColor: e.target.checked })
+                            }
+                          />
+                        </label>
+                        <p>{t("manualHint")}</p>
+                        <div className="line">
+                          <strong>{t("accent")}</strong>
+                          <button
+                            className="ai"
+                            onClick={() => action("color")}
+                          >
+                            <Sparkles />
+                            {t("matchColor")}
+                          </button>
+                        </div>
+                        <input
+                          type="color"
+                          aria-label={t("accent")}
+                          value={style.color}
+                          onChange={(e) =>
+                            changeStyle({
+                              color: e.target.value,
+                              autoColor: false,
+                            })
+                          }
+                        />
+                        <hr />
+                        <p>{t("dragTitle")}</p>
+                        <div className="positions">
+                          {[
+                            [t("top"), 25],
+                            [t("middle"), 50],
+                            [t("bottom"), 60],
+                          ].map(([name, y]) => (
+                            <button
+                              key={name}
+                              aria-pressed={style.y === y && style.x === 50}
+                              onClick={() => changeStyle({ x: 50, y })}
+                            >
+                              {name}
+                            </button>
+                          ))}
+                        </div>
+                        {[
+                          ["x", t("horizontal")],
+                          ["y", t("vertical")],
+                          ["size", t("size")],
+                        ].map(([key, name]) => (
+                          <label key={key}>
+                            {name}
+                            <small>
+                              {t(key === "size" ? "pixels" : "percent", {
+                                value: style[key],
+                              })}
+                            </small>
+                            {key === "size" &&
+                              label?.fit &&
+                              label.fit < style.size && (
+                                <em className="hint">
+                                  {t("titleFit", { fit: label.fit })}
+                                </em>
+                              )}
+                            <Slider
+                              min={key === "size" ? 36 : 0}
+                              max={key === "size" ? 112 : 100}
+                              value={style[key]}
+                              onChange={(e) =>
+                                changeStyle({ [key]: +e.target.value })
+                              }
+                            />
+                          </label>
+                        ))}
+                        <label>
+                          {t("displayTime")}
+                          <Dropdown
+                            value={style.seconds}
+                            onChange={(seconds) => changeStyle({ seconds })}
+                            options={[1, 2, 3, 4, 5, 6, 8, 10, 15, 0].map(
+                              (seconds) => [
+                                seconds,
+                                seconds
+                                  ? t("fromStart", { seconds })
+                                  : t("wholeClip"),
+                              ],
+                            )}
+                          />
+                        </label>
+                      </details>
+                    )}
+                    <button className="edit-captions" onClick={openCaptions}>
+                      <Captions />
+                      {edit.subtitles
+                        ? t("editCaptions")
+                        : t("enableEditCaptions")}
+                    </button>
+                    {modelHelp}
+                    <hr />
+                    <h2>{t("framing")}</h2>
+                    {row.framing && (
+                      <FramePicker
+                        row={row}
+                        frame={edit.frame}
+                        busy={busy}
+                        notify={notify}
+                        onApply={(frame) => action("reframe", { frame })}
+                      />
+                    )}
+                    <label>
+                      {t("zoom")}{" "}
+                      <small>
+                        {t("percent", { value: Math.round(zoom * 100) })}
+                      </small>
+                      <Slider
+                        min={changeLogo ? 1.15 : 1}
+                        max="2"
+                        step=".01"
+                        value={zoom}
+                        onChange={(e) => patch({ zoom: +e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {t("pan")}{" "}
+                      <small>{t("percent", { value: edit.pan })}</small>
+                      <Slider
+                        disabled={zoom === 1}
+                        min="0"
+                        max="100"
+                        value={edit.pan}
+                        onChange={(e) => patch({ pan: +e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {t("logoLabel")}
+                      <Dropdown
+                        value={edit.logo}
+                        onChange={(logo) => patch({ logo, logoPos: null })}
+                        options={[
+                          ["original", t("original")],
+                          ["left", t("left")],
+                          ["right", t("right")],
+                          ["off", t("hide")],
+                        ]}
+                      />
+                    </label>
+                    {changeLogo ? (
+                      <p>
+                        {t("removeLogo")}
+                        {edit.logo !== "off" && t("moveLogo")}
+                      </p>
+                    ) : (
+                      <p>{t("originalLogo")}</p>
+                    )}
+                    {edit.logoPos && changeLogo && edit.logo !== "off" && (
+                      <button onClick={() => patch({ logoPos: null })}>
+                        <RotateCcw />
+                        {t("resetLogo")}
+                      </button>
+                    )}
+                    <button disabled={!dirty} onClick={revert}>
+                      <RotateCcw />
+                      {t("undoAll")}
+                    </button>
+                  </>
+                ) : tab === "captions" ? (
+                  <>
+                    <label className="toggle">
+                      <span>
+                        <Captions />
+                        {t("speech")}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={edit.subtitles}
+                        onChange={(e) =>
+                          e.target.checked
+                            ? openCaptions()
+                            : patch({ subtitles: false })
+                        }
+                      />
+                    </label>
+                    {!edit.subtitles && <p>{t("speechHint")}</p>}
+                    {final && edit.subtitles && (
+                      <button onClick={openCaptions}>
+                        {t("backToCaptions")}
+                      </button>
+                    )}
+                    {edit.subtitles && edit.captionStyle && (
+                      <>
+                        {modelHelp}
+                        {!final && captionError && (
+                          <div>
+                            {!modelError && <p role="alert">{captionError}</p>}
+                            <button
+                              onClick={() => {
+                                if (!words) setSpeech(null);
+                                setRetry((n) => n + 1);
+                              }}
+                            >
+                              {t("retry")}
+                            </button>
+                          </div>
+                        )}
+                        {!final &&
+                          (!words ? (
+                            !captionError && (
+                              <small role="status">{t("transcribing")}</small>
+                            )
+                          ) : !words.some(
+                              (w) =>
+                                w.end > from && w.start < to && w.end > w.start,
+                            ) ? (
+                            <small>{t("noWords")}</small>
+                          ) : (
+                            <section className="transcript">
+                              <h2>{t("editCaptions")}</h2>
+                              <small>{t("transcriptHint")}</small>
+                              <button
+                                className="delete-skipped"
+                                disabled={!skipped.length}
+                                onClick={() =>
+                                  patch({
+                                    words: removeWords(
+                                      words,
+                                      new Set(
+                                        skipped.map((w) => words.indexOf(w)),
+                                      ),
+                                    ),
+                                  })
+                                }
+                              >
+                                <Trash2 />{" "}
+                                {t("deleteSkipped", { count: skipped.length })}
+                              </button>
+                              {wordList}
+                            </section>
+                          ))}
+                        {enabled && words?.length > 0 && !track && (
+                          <small role="status">{t("preparingCaptions")}</small>
+                        )}
+                        <div className="caption-position">
+                          <span>{t("captionPosition")}</span>
+                          <button
+                            disabled={edit.captionY == null}
+                            onClick={() => patch({ captionY: null })}
+                          >
+                            {t("automatic")}
+                          </button>
+                        </div>
+                        <CaptionSettings
+                          style={edit.captionStyle}
+                          patch={patch}
+                          notify={notify}
+                        />
+                      </>
+                    )}
+                  </>
+                ) : tab === "history" ? (
+                  <>
+                    <h2>{t("history")}</h2>
+                    {row.history.length === 0 && <p>{t("historyHint")}</p>}
+                    {row.history.map((h, i) => (
+                      <div className="event" key={i}>
+                        <small>{h.date}</small>
+                        {h.label}
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    <h2>{t("tab.publish")}</h2>
+                    <p>{ready ? t("readyHint") : t("exportHint")}</p>
+                    <button onClick={() => action("open")}>
+                      <FolderOpen />
+                      {ready ? t("openExport") : t("clipFolder")}
+                    </button>
+                    <button onClick={() => action("copy")}>
+                      <Copy />
+                      {t("copy")}
+                    </button>
+                    <hr />
+                    <h2>{t("shorts")}</h2>
+                    <p>
+                      {t(
+                        settings.youtube?.source === "opendeck"
+                          ? "openDeckUpload"
+                          : "uploadHint",
+                      )}
+                    </p>
+                    <button
+                      disabled={!ready || !edit.title.trim()}
+                      onClick={() => action("upload")}
+                    >
+                      <CloudUpload />
+                      {t("upload")}
+                    </button>
+                    {["YouTube", "TikTok"].map((channel) => (
+                      <React.Fragment key={channel}>
+                        {channel === "TikTok" && (
+                          <>
+                            <hr />
+                            <h2>{t("TikTok")}</h2>
+                            <p>{t("tiktokHint")}</p>
+                          </>
+                        )}
+                        <button
+                          disabled={!ready}
+                          onClick={() => action(channel)}
+                        >
+                          {t("studio", { channel: t(channel) })}
+                          <ExternalLink />
+                        </button>
+                        <button
+                          disabled={!ready}
+                          onClick={() => action("marked", { channel })}
+                        >
+                          <Check />
+                          {t("mark")}
+                        </button>
+                      </React.Fragment>
+                    ))}
+                  </>
+                )}
+              </fieldset>
+            </article>
+          </>
+        )}
+      </main>
+      <dialog
+        ref={confirm}
+        aria-label={t("deleteQuestion")}
+        className="confirm"
+        onClose={() => setDoomed(null)}
+      >
+        {doomed && (
+          <>
+            <TriangleAlert />
+            <h2>{t("deleteQuestion")}</h2>
+            <div className="victim">
+              <img src={doomed.thumb} alt="" />
+              <div>
+                <strong>{title(doomed)}</strong>
+                <span>
+                  {t("clipDetails", {
+                    date: date(doomed.date, locale),
+                    duration: clock(doomed.initial.duration),
+                  })}
+                </span>
+              </div>
+            </div>
+            <p>
+              {t("deleteHint")}
+              {doomed.id === id && dirty && t("loseChanges")}
+            </p>
+            <div className="line">
+              <button autoFocus onClick={() => setDoomed(null)}>
+                {t("cancel")}
+              </button>
+              <button className="danger" onClick={() => remove(doomed)}>
+                <Trash2 />
+                {t("moveTrash")}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
+      {settings.section ? (
+        <SettingsPanel
+          settings={settings}
+          languages={languages}
+          chooseFolder={chooseFolder}
+          busy={busy}
+        >
+          {notifications}
+        </SettingsPanel>
+      ) : (
+        notifications
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")).render(
+  <LanguageProvider>
+    <App />
+  </LanguageProvider>,
+);

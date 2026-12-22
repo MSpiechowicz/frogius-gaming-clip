@@ -1,0 +1,178 @@
+{
+  "frogius": {
+    "name": {
+      "en": "Frogius Gaming",
+      "pl": "Frogius Gaming"
+    },
+    "font": "fredoka",
+    "prompt": "brand default for facecam, talking and channel moments"
+  },
+  "action": {
+    "name": {
+      "en": "Turbo",
+      "pl": "Turbo"
+    },
+    "font": "Anton-Regular",
+    "prompt": "fast action and racing"
+  },
+  "block": {
+    "name": {
+      "en": "Arena",
+      "pl": "Arena"
+    },
+    "font": "Anton-Regular",
+    "prompt": "sports and competition"
+  },
+  "neon": {
+    "name": {
+      "en": "Orbit",
+      "pl": "Orbita"
+    },
+    "font": "Orbitron",
+    "prompt": "space and futuristic scenes"
+  },
+  "comic": {
+    "name": {
+      "en": "Comic",
+      "pl": "Komiks"
+    },
+    "font": "bangers",
+    "prompt": "funny reactions and fails"
+  },
+  "arcade": {
+    "name": {
+      "en": "8-bit",
+      "pl": "8-bit"
+    },
+    "font": "pressstart2p",
+    "prompt": "retro and pixel art"
+  },
+  "quest": {
+    "name": {
+      "en": "Legend",
+      "pl": "Legenda"
+    },
+    "font": "cinzel",
+    "prompt": "fantasy quests and RPG"
+  },
+  "tactical": {
+    "name": {
+      "en": "Tactics",
+      "pl": "Taktyka"
+    },
+    "font": "blackopsone",
+    "prompt": "tactical and strategy games"
+  },
+  "steel": {
+    "name": {
+      "en": "Steel",
+      "pl": "Stal"
+    },
+    "font": "blackopsone",
+    "prompt": "grim war, armies, sci-fi battles and heavy metal machines"
+  },
+  "horror": {
+    "name": {
+      "en": "Horror",
+      "pl": "Groza"
+    },
+    "font": "creepster",
+    "prompt": "horror and scary moments"
+  },
+  "ice": {
+    "name": {
+      "en": "Ice",
+      "pl": "Lód"
+    },
+    "font": "bebasneue",
+    "prompt": "snow, water, winter"
+  },
+  "fire": {
+    "name": {
+      "en": "Ember",
+      "pl": "Żar"
+    },
+    "font": "Anton-Regular",
+    "prompt": "lava, fire, intense fights"
+  },
+  "pop": {
+    "name": {
+      "en": "Bubblegum",
+      "pl": "Guma balonowa"
+    },
+    "font": "fredoka",
+    "prompt": "colorful and cute scenes"
+  },
+  "glitch": {
+    "name": {
+      "en": "Glitch",
+      "pl": "Glitch"
+    },
+    "font": "rubikmonoone",
+    "prompt": "bugs and visual glitches"
+  },
+  "retro": {
+    "name": {
+      "en": "VHS",
+      "pl": "VHS"
+    },
+    "font": "righteous",
+    "prompt": "nostalgic or vintage footage"
+  },
+  "western": {
+    "name": {
+      "en": "Wild West",
+      "pl": "Dziki Zachód"
+    },
+    "font": "alfaslabone",
+    "prompt": "desert and western"
+  },
+  "news": {
+    "name": {
+      "en": "Live",
+      "pl": "Na żywo"
+    },
+    "font": "bebasneue",
+    "prompt": "announcements and news"
+  },
+  "night": {
+    "name": {
+      "en": "Night Neon",
+      "pl": "Nocny neon"
+    },
+    "font": "righteous",
+    "prompt": "dark city and synthwave"
+  },
+  "gold": {
+    "name": {
+      "en": "Trophy",
+      "pl": "Trofeum"
+    },
+    "font": "cinzel",
+    "prompt": "victory and achievements"
+  },
+  "ink": {
+    "name": {
+      "en": "Ink",
+      "pl": "Tuszem"
+    },
+    "font": "bangers",
+    "prompt": "dramatic reactions and challenges"
+  },
+  "minimal": {
+    "name": {
+      "en": "Minimal",
+      "pl": "Minimal"
+    },
+    "font": "bebasneue",
+    "prompt": "calm cinematic scenery"
+  },
+  "classic": {
+    "name": {
+      "en": "Classic",
+      "pl": "Klasyczny"
+    },
+    "font": "fredoka",
+    "prompt": "quiet tutorials"
+  }
+}

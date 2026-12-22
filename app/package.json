@@ -1,0 +1,19 @@
+{
+  "name": "frogius-clips",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && touch src-tauri/src/main.rs && cargo build --manifest-path src-tauri/Cargo.toml",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "lucide-react": "^0.562.0",
+    "@tauri-apps/api": "^2.9.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0",
+    "prettier": "^3.7.4"
+  }
+}
