@@ -347,6 +347,19 @@ def valid_logo(pos):
     )
 
 
+TITLE_LOOK = ("design", "color", "seconds", "autoDesign", "autoColor")
+
+
+def valid_title_default(pos):
+    if not title_overlay.valid_position(pos):
+        return False
+    try:
+        title_overlay.style_for({"titleStyle": pos}, {})
+    except ValueError:
+        return False
+    return True
+
+
 def valid_caption_y(y):
     return type(y) is int and 100 <= y <= 1770
 
@@ -593,20 +606,28 @@ def settings_set(patch):
     schema = config.defaults()
     check_types(cfg, schema)
     if "defaults" in patch:
-        # Each position is a complete snapshot. Null resets only that element.
+        # Each default is a complete snapshot. Null resets only that element.
+        # The title snapshot may also carry its look (style, colour, duration, AI choices).
         fields = {"logo": {"x", "y"}, "captions": {"y"}, "title": {"x", "y", "size"}}
+        optional = {"title": set(TITLE_LOOK)}
         for name, pos in patch["defaults"].items():
             if name not in fields:
                 raise ValueError(t("invalid_positions"))
             if pos is None:
-                del cfg["defaults"][name]
-            elif (
-                not isinstance(pos, dict) or pos.keys() != fields[name]
+                cfg["defaults"].pop(name, None)
+                continue
+            # A snapshot replaces the previous one; the deep config merge must not keep stale keys.
+            cfg["defaults"][name] = pos
+            if (
+                not isinstance(pos, dict)
+                or not fields[name] <= pos.keys() <= fields[name] | optional.get(name, set())
                 or (name == "logo" and not valid_logo(pos))
                 or (name == "captions" and not valid_caption_y(pos["y"]))
-                or (name == "title" and not title_overlay.valid_position(pos))
+                or (name == "title" and not valid_title_default(pos))
             ):
                 raise ValueError(t("invalid_positions"))
+    if not 5 <= cfg["recentClips"] <= 500:
+        raise ValueError(t("invalid_settings"))
     if cfg["language"] not in config.LANGUAGES:
         raise ValueError(t("invalid_language"))
     if not cfg["models"].strip() or not cfg["youtube"]["token"].strip():
@@ -619,6 +640,8 @@ def settings_set(patch):
         if not config.brand(name, cfg).is_file():
             raise ValueError(t("invalid_brand", name=name))
     if "captions" in patch:
+        # Like defaults, the caption style is a snapshot; {} restores the factory style.
+        cfg["captions"] = patch["captions"] if isinstance(patch["captions"], dict) else cfg["captions"]
         wc.validate(cfg["captions"])
     if "output" in patch:
         if not cfg["output"].strip():
@@ -756,7 +779,8 @@ def dispatch(q):
     row["edit"] = edit
     ready = row["rendered"] == edit and Path(row["export"]).is_file()
     if op == "copy":
-        return clipboard(edit["title"] + "\n\n" + edit["description"])
+        # The description with the channel hashtags; the title has its own field on YouTube.
+        return clipboard(post_text(edit))
     if op in ("open", "play"):
         file = Path(row["export"]) if ready else source
         sp.Popen(

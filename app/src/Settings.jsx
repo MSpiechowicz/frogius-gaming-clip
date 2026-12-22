@@ -7,6 +7,8 @@ import {
   FolderCog,
   FolderOpen,
   Languages,
+  Library,
+  Youtube as YoutubeIcon,
   LoaderCircle,
   Plus,
   SlidersHorizontal,
@@ -17,6 +19,7 @@ import {
 } from "lucide-react";
 import { useLanguage, useT } from "./i18n";
 import { call } from "./studio";
+import designs from "../../engine/designs.json";
 import readme from "../../README.md?raw";
 
 // Keep the setup guide available inside the desktop webview, even offline.
@@ -193,15 +196,71 @@ function TextSetting({ label, value, onSave }) {
   );
 }
 
-function DefaultPositions({ defaults, positions, savePosition }) {
+// How many of the newest clips the library lists; search still covers every clip.
+function RecentClips({ settings }) {
   const t = useT();
+  const value = settings.config.recentClips ?? 30;
+  const [draft, setDraft] = useState(null);
+  const commit = async () => {
+    const n = Math.round(Number(draft));
+    setDraft(null);
+    if (draft === null || !Number.isFinite(n) || n === value) return;
+    await settings.save({ recentClips: Math.min(500, Math.max(5, n)) });
+  };
+  return (
+    <>
+      <label className="field">
+        <span className="field-label">{t("recentClips")}</span>
+        <input
+          type="number"
+          min="5"
+          max="500"
+          step="1"
+          value={draft ?? value}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
+        />
+      </label>
+      <p>{t("recentClipsHint")}</p>
+    </>
+  );
+}
+
+function DefaultPositions({
+  defaults,
+  captions,
+  positions,
+  savePosition,
+  saveAllDefaults,
+}) {
+  const t = useT();
+  const { lang } = useLanguage();
   function describe(name, pos) {
     if (!pos) return t("factoryDefault");
     const unit = name === "title" ? "percent" : "pixels";
+    const look =
+      name === "title"
+        ? [
+            pos.design && (designs[pos.design]?.name?.[lang] ?? pos.design),
+            pos.color,
+            pos.seconds != null &&
+              (pos.seconds
+                ? t("fromStart", { seconds: pos.seconds })
+                : t("wholeClip")),
+          ]
+        : name === "captions" && captions?.effect
+          ? [
+              t("effect." + captions.effect),
+              captions.font,
+              t("pixels", { value: captions.size }),
+            ]
+          : [];
     return [
       pos.x != null && "X " + t(unit, { value: pos.x }),
       "Y " + t(unit, { value: pos.y }),
       pos.size && t("size") + " " + t("pixels", { value: pos.size }),
+      ...look,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -212,6 +271,28 @@ function DefaultPositions({ defaults, positions, savePosition }) {
         <SlidersHorizontal />
         {t("defaultPositions")}
       </h2>
+      <div
+        className="line default-position defaults-all"
+        role="group"
+        aria-label={t("allDefaults")}
+      >
+        <div className="spacer">
+          <strong>{t("allDefaults")}</strong>
+          <small>{t("allDefaultsHint")}</small>
+        </div>
+        <button
+          disabled={!positions.logo && !positions.captions && !positions.title}
+          onClick={() => saveAllDefaults()}
+        >
+          {t("useCurrentClip")}
+        </button>
+        <button
+          disabled={!defaults.logo && !defaults.captions && !defaults.title}
+          onClick={() => saveAllDefaults(true)}
+        >
+          {t("resetPosition")}
+        </button>
+      </div>
       {[
         ["logo", t("logoLabel")],
         ["captions", t("tab.captions")],
@@ -527,6 +608,7 @@ export function SettingsPanel({
   settings,
   positions,
   savePosition,
+  saveAllDefaults,
   languages,
   chooseFolder,
   busy,
@@ -536,6 +618,15 @@ export function SettingsPanel({
   const dialog = useRef();
   const { config, loading, load, section, open, changeLanguage, switching } =
     settings;
+  const pages = [
+    ["general", Settings],
+    ["library", Library],
+    ["defaults", SlidersHorizontal],
+    ["folders", FolderOpen],
+    ["models", Download],
+    ["youtube", YoutubeIcon],
+  ];
+  const page = pages.some(([key]) => key === section) ? section : "general";
   useEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -583,61 +674,91 @@ export function SettingsPanel({
           <X />
         </button>
       </div>
-      <div className="settings-body">
-        {config ? (
-          <>
-            <section className="line">
-              <h2>
-                <Languages />
-                {t("language")}
-              </h2>
-              <div
-                className="positions"
-                role="group"
-                aria-label={t("language")}
+      {config ? (
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label={t("settings")}>
+            {pages.map(([key, Icon]) => (
+              <button
+                key={key}
+                aria-current={page === key ? "page" : undefined}
+                onClick={() => open(key)}
               >
-                {languages.map(([code, label]) => (
-                  <button
-                    key={code}
-                    lang={code}
-                    aria-pressed={lang === code}
-                    disabled={switching}
-                    onClick={() => changeLanguage(code)}
-                  >
-                    {lang === code && <Check />}
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </section>
-            <DefaultPositions
-              defaults={config.defaults}
-              positions={positions}
-              savePosition={savePosition}
-            />
-            <Sources settings={settings} />
-            <section>
-              <div className="line">
+                <Icon />
+                {t("page." + key)}
+              </button>
+            ))}
+          </nav>
+          <div className="settings-body" data-page={page}>
+            {page === "general" && (
+              <section>
                 <h2>
-                  <FolderCog />
-                  {t("output")}
+                  <Languages />
+                  {t("language")}
                 </h2>
-                <button disabled={!!busy} onClick={chooseFolder}>
-                  {t("change")}
-                </button>
-              </div>
-              <p>{t("outputHint")}</p>
-              <div className="paths">{config.output}</div>
-            </section>
-            <Models settings={settings} />
-            <Youtube settings={settings} />
-          </>
-        ) : loading ? (
-          <p>{t("loading")}</p>
-        ) : (
-          <button onClick={load}>{t("retry")}</button>
-        )}
-      </div>
+                <div className="seg" role="group" aria-label={t("language")}>
+                  {languages.map(([code, label]) => (
+                    <button
+                      key={code}
+                      lang={code}
+                      aria-pressed={lang === code}
+                      disabled={switching}
+                      onClick={() => changeLanguage(code)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {page === "library" && (
+              <section>
+                <h2>
+                  <Library />
+                  {t("page.library")}
+                </h2>
+                <RecentClips settings={settings} />
+              </section>
+            )}
+            {page === "defaults" && (
+              <DefaultPositions
+                defaults={config.defaults}
+                captions={config.captions}
+                positions={positions}
+                savePosition={savePosition}
+                saveAllDefaults={saveAllDefaults}
+              />
+            )}
+            {page === "folders" && (
+              <>
+                <Sources settings={settings} />
+                <section>
+                  <div className="line">
+                    <h2>
+                      <FolderCog />
+                      {t("output")}
+                    </h2>
+                    <button disabled={!!busy} onClick={chooseFolder}>
+                      {t("change")}
+                    </button>
+                  </div>
+                  <p>{t("outputHint")}</p>
+                  <div className="paths">{config.output}</div>
+                </section>
+              </>
+            )}
+            {page === "models" && <Models settings={settings} />}
+            {page === "youtube" && <Youtube settings={settings} />}
+          </div>
+        </div>
+      ) : (
+        <div className="settings-body">
+          {loading ? (
+            <p>{t("loading")}</p>
+          ) : (
+            <button onClick={load}>{t("retry")}</button>
+          )}
+        </div>
+      )}
       {children}
     </dialog>
   );

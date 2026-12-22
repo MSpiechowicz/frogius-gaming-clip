@@ -63,6 +63,8 @@ def defaults():
         },
         "captions": {},
         "defaults": {},
+        # How many of the newest clips the library lists; search always covers every clip.
+        "recentClips": 30,
     }
 
 

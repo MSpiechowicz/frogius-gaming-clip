@@ -71,6 +71,7 @@ class ConfigTests(IsolatedTest):
             {"brand": None}, {"output": "/"}, {"output": "~"}, {"output": "~/missing"},
             {"output": str(src), "sources": [str(src)]},
             {"output": str(out), "language": None},
+            {"recentClips": 2}, {"recentClips": 900}, {"recentClips": "30"}, {"recentClips": True},
         ]:
             with self.subTest(patch=patch_data), self.assertRaises(ValueError):
                 studio.run({"op": "settings_set", "patch": patch_data})
@@ -105,11 +106,25 @@ class ConfigTests(IsolatedTest):
             {"title": dict(title, x=-1)}, {"title": dict(title, y=101)},
             {"title": dict(title, size=35)}, {"title": dict(title, size=113)},
             {"title": dict(title, x=False)}, {"title": dict(title, y=float("nan"))},
-            {"title": dict(title, color="#ffffff")}, {"title": {"size": 80}},
+            {"title": dict(title, color="red")}, {"title": dict(title, design="nope")},
+            {"title": dict(title, seconds=-1)}, {"title": dict(title, other=1)},
+            {"title": {"size": 80}},
         ]:
             with self.subTest(defaults=invalid), self.assertRaises(ValueError):
                 studio.settings_set({"defaults": invalid})
             self.assertEqual(config.load()["defaults"], defaults)
+
+        # The title default may carry its whole look.
+        look = dict(title, design="neon", color="#ffffff", seconds=0, autoDesign=False, autoColor=False)
+        studio.settings_set({"defaults": {"title": look}})
+        self.assertEqual(title_overlay.style_for({})["design"], "neon")
+        self.assertEqual(title_overlay.style_for({})["color"], "#ffffff")
+        studio.settings_set({"defaults": {"title": title}})
+
+        studio.settings_set({"captions": {"effect": "box", "size": 90}})
+        self.assertEqual(studio.caption_defaults()["effect"], "box")
+        studio.settings_set({"captions": {}})
+        self.assertEqual(studio.caption_defaults(), studio.wc.validate({}))
 
         result = studio.settings_set({"defaults": {"logo": None, "captions": {"y": 1770}}})
         self.assertEqual(result["config"]["defaults"], dict(captions=dict(y=1770), title=title))

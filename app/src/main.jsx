@@ -41,6 +41,10 @@ import {
   Plus,
   Crop,
   CornerDownLeft,
+  ArrowRight,
+  Undo2,
+  Upload,
+  Youtube,
 } from "lucide-react";
 import frog from "../../assets/brand/avatar-bandana-transparent-512.png";
 import mark from "../../assets/brand/frogius-wordmark-orange.svg";
@@ -397,7 +401,7 @@ function LineSplit({ title, split, change }) {
           </React.Fragment>
         ))}
       </div>
-      <div className="positions">
+      <div className="seg">
         <button aria-pressed={!split} onClick={() => change(0)}>
           {t("auto")}
         </button>
@@ -409,10 +413,10 @@ function LineSplit({ title, split, change }) {
   );
 }
 
-function CaptionSettings({ style, patch, notify }) {
+// Caption look (font, size, colours, case) with a rendered sample while "More options" is open.
+function CaptionStyle({ style, patch, notify, open }) {
   const t = useT();
   const [sample, setSample] = useState("");
-  const [open, setOpen] = useState(false);
   const change = (x) => patch({ captionStyle: { ...style, ...x } });
   useEffect(() => {
     if (!open) return;
@@ -432,33 +436,12 @@ function CaptionSettings({ style, patch, notify }) {
     };
   }, [open, style]);
   return (
-    <details
-      className="title-config captions"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary>
-        <ChevronRight aria-hidden="true" />
-        {t("captionSettings")}
-      </summary>
-      {sample && <img src={sample} alt={t("sample")} />}
-      <label>
-        {t("effect")}
+    <>
+      {sample && <img className="sample" src={sample} alt={t("sample")} />}
+      <div className="field">
+        <span className="field-label">{t("font")}</span>
         <Dropdown
-          value={style.effect}
-          onChange={(effect) => change({ effect })}
-          options={Object.entries({
-            words: t("effect.words"),
-            plain: t("effect.plain"),
-            box: t("effect.box"),
-            glow: t("effect.glow"),
-            pop: t("effect.pop"),
-            single: t("effect.single"),
-          })}
-        />
-      </label>
-      <label>
-        {t("font")}
-        <Dropdown
+          label={t("font")}
           value={style.font}
           onChange={(font) => change({ font })}
           options={[
@@ -472,10 +455,12 @@ function CaptionSettings({ style, patch, notify }) {
             "Press Start 2P",
           ].map((font) => [font, t("font." + font)])}
         />
-      </label>
-      <label>
-        {t("size")}
-        <small>{t("pixels", { value: style.size })}</small>
+      </div>
+      <label className="field">
+        <span className="field-label">
+          {t("size")}
+          <small>{t("pixels", { value: style.size })}</small>
+        </span>
         <Slider
           min={38}
           max={132}
@@ -483,28 +468,32 @@ function CaptionSettings({ style, patch, notify }) {
           onChange={(e) => change({ size: +e.target.value })}
         />
       </label>
-      <div className="colors">
-        {style.effect !== "single" && (
-          <label>
-            {t("text")}
+      {style.effect !== "single" && (
+        <label className="color-row">
+          {t("text")}
+          <span>
+            <small>{style.color}</small>
             <input
               type="color"
               value={style.color}
               onChange={(e) => change({ color: e.target.value })}
             />
-          </label>
-        )}
-        {style.effect !== "plain" && (
-          <label>
-            {t("highlight")}
+          </span>
+        </label>
+      )}
+      {style.effect !== "plain" && (
+        <label className="color-row">
+          {t("highlight")}
+          <span>
+            <small>{style.accent}</small>
             <input
               type="color"
               value={style.accent}
               onChange={(e) => change({ accent: e.target.value })}
             />
-          </label>
-        )}
-      </div>
+          </span>
+        </label>
+      )}
       <label className="toggle">
         {t("uppercase")}
         <input
@@ -513,19 +502,167 @@ function CaptionSettings({ style, patch, notify }) {
           onChange={(e) => change({ upper: e.target.checked })}
         />
       </label>
-      <button
-        onClick={() =>
-          call("captionDefaults", { style })
-            .then(() => notify(t("styleSaved")))
-            .catch((e) => notify(e, "error"))
-        }
-      >
-        {t("setDefault")}
-      </button>
-      <p>{t("captionHint")}</p>
+    </>
+  );
+}
+// Dialog for history, word editing and similar short tasks.
+function Modal({ open, title, className = "", onClose, children }) {
+  const t = useT();
+  const ref = useRef();
+  useEffect(() => {
+    const d = ref.current;
+    if (open && !d.open) d.showModal();
+    else if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      className={"modal " + className}
+      aria-label={title}
+      onClose={onClose}
+    >
+      {open && (
+        <>
+          <div className="line modal-head">
+            <h2>{title}</h2>
+            <button
+              className="bare"
+              aria-label={t("close")}
+              onClick={() => ref.current.close()}
+            >
+              <X />
+            </button>
+          </div>
+          <div className="modal-body">{children}</div>
+        </>
+      )}
+    </dialog>
+  );
+}
+// "More options": the collapsed, less-used settings of a step.
+function More({ className = "", onOpen, children }) {
+  const t = useT();
+  return (
+    <details
+      className={"more " + className}
+      onToggle={(e) => onOpen?.(e.currentTarget.open)}
+    >
+      <summary>
+        <SlidersHorizontal aria-hidden="true" />
+        <span>{t("moreOptions")}</span>
+        <ChevronDown className="chevron" aria-hidden="true" />
+      </summary>
+      <div className="more-body">{children}</div>
     </details>
   );
 }
+// Save one element's position and look as the default for new clips.
+function DefaultRow({ hint, disabled, onSave }) {
+  const t = useT();
+  return (
+    <div className="default-row">
+      <button className="link" disabled={disabled} onClick={onSave}>
+        <Save />
+        {t("saveAsDefault")}
+      </button>
+      <small>{hint}</small>
+    </div>
+  );
+}
+// Segmented control: equal halves/thirds, one pressed.
+function Seg({ label, value, options, onChange }) {
+  return (
+    <div className="field">
+      <span className="field-label">{label}</span>
+      <div className="seg" role="group" aria-label={label}>
+        {options.map(([v, name]) => (
+          <button
+            key={String(v)}
+            aria-pressed={v === value}
+            onClick={() => v !== value && onChange(v)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+// Filmstrip under the preview: green handles trim, a click moves the playhead.
+function TrimTrack({ duration, start, end, pos, thumb, onTrim, onSeek }) {
+  const t = useT();
+  const bar = useRef();
+  const grab = useRef(null);
+  const at = (e) => {
+    const r = bar.current.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * duration;
+  };
+  const pct = (n) => (100 * n) / (duration || 1) + "%";
+  const gap = duration > 120 ? 30 : duration > 40 ? 15 : 5;
+  const marks = [];
+  for (let n = 0; n < duration - gap * 0.45; n += gap) marks.push(n);
+  marks.push(duration);
+  return (
+    <div className="trim-track">
+      <div
+        className="filmstrip"
+        ref={bar}
+        style={{ backgroundImage: `url(${thumb})` }}
+        onPointerDown={(e) => {
+          if (e.target.dataset.grip) return;
+          onSeek(Math.min(end, Math.max(start, at(e))));
+        }}
+      >
+        <div
+          className="region"
+          style={{ left: pct(start), right: `calc(100% - ${pct(end)})` }}
+        >
+          {["start", "end"].map((key) => (
+            <span
+              key={key}
+              className="grip"
+              data-grip={key}
+              role="slider"
+              tabIndex={0}
+              aria-label={t(key)}
+              aria-valuemin={0}
+              aria-valuemax={duration}
+              aria-valuenow={key === "start" ? start : end}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                grab.current = key;
+              }}
+              onPointerMove={(e) =>
+                grab.current === key &&
+                e.currentTarget.hasPointerCapture(e.pointerId) &&
+                onTrim(key, at(e))
+              }
+              onLostPointerCapture={() => (grab.current = null)}
+              onKeyDown={(e) => {
+                const step = e.shiftKey ? 1 : 0.1;
+                const now = key === "start" ? start : end;
+                if (e.key === "ArrowLeft") onTrim(key, now - step);
+                else if (e.key === "ArrowRight") onTrim(key, now + step);
+                else return;
+                e.preventDefault();
+              }}
+            />
+          ))}
+        </div>
+        <i className="needle" style={{ left: pct(pos) }} />
+      </div>
+      <div className="ruler" aria-hidden="true">
+        {marks.map((n) => (
+          <span key={n} style={{ left: pct(n) }}>
+            {clock(n)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const { t, lang, locale } = useLanguage();
   const sorts = sortsFor(locale);
@@ -563,7 +700,7 @@ function App() {
         setId(items[0].id);
         setEdit(items[0].edit);
         setPos(items[0].edit.start);
-        setTab("clip");
+        setStep(1);
       }
       notify(t("newFolder"));
     } catch (e) {
@@ -575,7 +712,11 @@ function App() {
   const [list, setList] = useState([]),
     [id, setId] = useState(""),
     [edit, setEdit] = useState(null),
-    [tab, setTab] = useState("clip");
+    [step, setStep] = useState(1),
+    [historyOpen, setHistoryOpen] = useState(false),
+    [wordsOpen, setWordsOpen] = useState(false),
+    [captionsOpen, setCaptionsOpen] = useState(false),
+    [publishing, setPublishing] = useState(false);
   const [busy, setBusy] = useState(""),
     [toasts, setToasts] = useState([]),
     [query, setQuery] = useState(""),
@@ -611,7 +752,7 @@ function App() {
         setPreview(false);
         if (next) {
           setPos(next.edit.start);
-          setTab("clip");
+          setStep(1);
         }
       }
       notify(t("trashed"));
@@ -659,7 +800,7 @@ function App() {
     setEdit(r.edit);
     setPreview(false);
     setPos(r.edit.start);
-    setTab("clip");
+    setStep(1);
   }
   async function refresh(latest = false) {
     if (busy || document.hidden) {
@@ -711,7 +852,7 @@ function App() {
         setEdit(result.edit);
         if (op === "export") {
           setPreview(true);
-          setTab("publish");
+          setStep(4);
           notify(t("exportReady"));
         } else notify(op === "save" ? t("saved") : result.history[0].label);
       }
@@ -764,6 +905,15 @@ function App() {
             () => document.querySelector("img.title")?.naturalWidth,
             "title image",
           );
+          const openStep = (n) =>
+            document
+              .querySelector(`.step[data-step="${n}"] .step-head`)
+              .click();
+          openStep(2);
+          await until(
+            () => document.querySelector(".title-config"),
+            "title step",
+          );
           document.querySelector(".title-config").open = true;
           await until(() => {
             const images = [...document.querySelectorAll(".designs img")];
@@ -780,15 +930,26 @@ function App() {
           );
 
           for (const input of document.querySelectorAll(
-            "fieldset input:not([type]),.dropdown > button,fieldset input[type=color],.search",
+            ".step-body input:not([type]),.step-body .dropdown > button,.step-body .seg,.search,.rail-tools .sort > button",
           )) {
-            if (input.offsetHeight !== 40)
+            if (input.offsetHeight !== 38)
               throw Error("control height " + input.offsetHeight);
           }
           for (const sw of document.querySelectorAll(".toggle input")) {
             if (sw.offsetWidth !== 36 || sw.offsetHeight !== 20)
               throw Error("switch size");
           }
+          openStep(3);
+          await until(
+            () => document.querySelector(".step-body .toggle input"),
+            "captions step",
+          );
+          // the check starts with captions off: switch them on first
+          document.querySelector(".step-body .toggle input").click();
+          await until(
+            () => document.querySelector(".edit-captions"),
+            "enable captions",
+          );
           document.querySelector(".edit-captions").click();
           await until(
             () => document.querySelector(".word-list input")?.offsetHeight,
@@ -831,25 +992,42 @@ function App() {
             () => document.querySelector(".captions img")?.naturalWidth,
             "caption sample",
           );
-          document.querySelector("nav button").click();
-          await until(
-            () => document.querySelector(".edit-captions"),
-            "clip tab",
-          );
-          document.querySelector('nav [data-tab="captions"]').click();
-          await until(
-            () => document.querySelector(".word-list input"),
-            "captions tab",
-          );
-          document.querySelector("fieldset .toggle input").click();
+          document.querySelector(".modal-done").click();
           await until(
             () => !document.querySelector(".word-list"),
+            "close words",
+          );
+          openStep(1);
+          await until(() => document.querySelector(".trim-fields"), "cut step");
+          openStep(3);
+          await until(
+            () => document.querySelector(".edit-captions"),
+            "back to captions",
+          );
+          document.querySelector(".edit-captions").click();
+          await until(
+            () => document.querySelector(".word-list input"),
+            "reopen words",
+          );
+          document.querySelector(".modal-done").click();
+          await until(
+            () => !document.querySelector(".word-list"),
+            "close words again",
+          );
+          document.querySelector(".step-body .toggle input").click();
+          await until(
+            () => !document.querySelector(".edit-captions"),
             "disable captions",
           );
-          document.querySelector("fieldset .toggle input").click();
+          document.querySelector(".step-body .toggle input").click();
           await until(
             () => document.querySelector(".live-caption")?.naturalWidth,
             "re-enable captions",
+          );
+          document.querySelector(".edit-captions").click();
+          await until(
+            () => document.querySelector(".word-list input"),
+            "words after re-enable",
           );
           firstWord = document.querySelector(".word-list input");
           const beforeEdit = document.querySelector(".live-caption").src;
@@ -865,12 +1043,23 @@ function App() {
               document.querySelector(".live-caption").src !== beforeEdit,
             "edited caption",
           );
-          const [a, b] = document.querySelectorAll(".trim input[type=range]");
+          const region = document.querySelector(".filmstrip .region");
+          const [a, b] = document.querySelectorAll(".filmstrip .grip");
           if (
-            a.style.getPropertyValue("--fill") !== "0%" ||
-            b.style.getPropertyValue("--fill") !== "100%"
+            region.style.left !== "0%" ||
+            Number(a.getAttribute("aria-valuenow")) !== 0 ||
+            Math.abs(
+              Number(b.getAttribute("aria-valuenow")) -
+                Number(b.getAttribute("aria-valuemax")),
+            ) > 0.01
           )
             throw Error("trim positions");
+          // the preview is inert behind the words dialog
+          document.querySelector(".modal-done").click();
+          await until(
+            () => !document.querySelector(".word-list"),
+            "close before play",
+          );
           const v = player.current;
           v.muted = true;
           const click = () => document.querySelector(".play").click();
@@ -903,8 +1092,12 @@ function App() {
           );
           click();
           await wait(250);
-          if (document.querySelector("[role=status]"))
-            throw Error("notification");
+          if (document.querySelector(".toast")) throw Error("notification");
+          document.querySelector(".edit-captions").click();
+          await until(
+            () => document.querySelector(".word-list input"),
+            "words for editing",
+          );
           const rows = () => document.querySelectorAll(".word-list input");
           const count = rows().length;
           document.querySelector(".delete-word").click();
@@ -973,7 +1166,7 @@ function App() {
             v?.currentTime,
             v?.readyState,
             v?.error?.message,
-            document.querySelector("[role=status]")?.innerText,
+            document.querySelector(".toast")?.innerText,
           ]);
         }
         invoke("probe", { result });
@@ -1088,14 +1281,14 @@ function App() {
   const [focusSpeech, setFocusSpeech] = useState(false);
   function openCaptions() {
     player.current?.pause();
-    setTab("captions");
+    setStep(3);
     setPreview(false);
     if (!edit.subtitles) patch({ subtitles: true });
     setFocusSpeech(true);
   }
   useEffect(() => {
     if (!focusSpeech) return;
-    if (tab !== "captions" || !enabled) {
+    if (step !== 3 || !enabled) {
       setFocusSpeech(false);
       return;
     }
@@ -1117,8 +1310,12 @@ function App() {
           input.parentElement.offsetTop;
     }
     setFocusSpeech(false);
-  }, [focusSpeech, tab, enabled, words, from, to, pos]);
-  const showWords = tab === "captions" && enabled && !!words;
+  }, [focusSpeech, step, enabled, words, from, to, pos]);
+  function openWords() {
+    setWordsOpen(true);
+    openCaptions();
+  }
+  const showWords = wordsOpen && enabled && !!words;
   const activeWord = showWords
     ? words.findIndex((w) => pos >= w.start && pos < w.end)
     : -1;
@@ -1264,12 +1461,20 @@ function App() {
         busy ||
         settings.section ||
         doomed ||
+        historyOpen ||
+        wordsOpen ||
+        publishing ||
         e.target.matches("input,textarea,select,button")
       )
         return;
       if (e.code === "Space") {
         e.preventDefault();
         toggle();
+      }
+      // I / O set the trim start / end at the playhead
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !final) {
+        if (e.key === "i" || e.key === "I") trimTo("start", pos);
+        if (e.key === "o" || e.key === "O") trimTo("end", pos);
       }
       if (e.ctrlKey && e.key === "s") {
         e.preventDefault();
@@ -1357,6 +1562,18 @@ function App() {
     const size = Math.min(112, Math.max(36, Math.round(d.size * ratio)));
     if (size !== style.size) changeStyle({ size });
   }
+  // Typed or dragged trim points move the playhead with them.
+  function trimTo(key, value) {
+    let n = Math.min(row.initial.duration, Math.max(0, value));
+    n =
+      key === "end"
+        ? Math.max(edit.start + 0.1, n)
+        : Math.min(edit.end - 0.1, n);
+    n = Math.round(n * 100) / 100;
+    patch({ [key]: n });
+    player.current?.pause();
+    if (!final) seek(n);
+  }
   function revert() {
     setEdit(row.edit);
     setPreview(false);
@@ -1394,27 +1611,40 @@ function App() {
         x: style.x,
         y: style.y,
         size: style.size,
+        design: style.design,
+        color: style.color,
+        seconds: style.seconds,
+        autoDesign: style.autoDesign,
+        autoColor: style.autoColor,
       },
   };
+  // A default is the whole look: position plus style. Captions keep their style in config.captions.
   async function savePosition(name, value = positions[name]) {
-    if (await settings.save({ defaults: { [name]: value } })) {
+    const patch = { defaults: { [name]: value } };
+    if (name === "captions") patch.captions = value ? edit.captionStyle : {};
+    if (await settings.save(patch)) {
       notify(t(value ? "positionSaved" : "positionReset"));
       revision.current++;
       current.current.refresh();
     }
   }
-  function positionButton(name) {
-    return (
-      <button
-        className="save-position"
-        title={t("savePosition")}
-        aria-label={t("savePosition")}
-        disabled={!positions[name] || !settings.config}
-        onClick={() => savePosition(name)}
-      >
-        <Save />
-      </button>
-    );
+  // One click: store every default the current clip can provide, or restore all factory defaults.
+  async function saveAllDefaults(reset = false) {
+    const names = ["logo", "captions", "title"];
+    const chosen = reset ? names : names.filter((name) => positions[name]);
+    if (!chosen.length) return;
+    const patch = {
+      defaults: Object.fromEntries(
+        chosen.map((name) => [name, reset ? null : positions[name]]),
+      ),
+    };
+    if (reset) patch.captions = {};
+    else if (positions.captions) patch.captions = edit.captionStyle;
+    if (await settings.save(patch)) {
+      notify(t(reset ? "allDefaultsReset" : "allDefaultsSaved"));
+      revision.current++;
+      current.current.refresh();
+    }
   }
   const notifications = (
     <div className="toasts" aria-live="polite">
@@ -1467,6 +1697,464 @@ function App() {
       )}
     </div>
   );
+  const recent = settings.config?.recentClips ?? 30;
+  const searching = !!query.trim();
+  const shown = searching ? filtered : filtered.slice(0, recent);
+  const stepNames = [
+    t("step.cut"),
+    t("step.title"),
+    t("step.captions"),
+    t("step.publish"),
+  ];
+  const effects = Object.entries({
+    words: t("effect.words"),
+    plain: t("effect.plain"),
+    box: t("effect.box"),
+    glow: t("effect.glow"),
+    pop: t("effect.pop"),
+    single: t("effect.single"),
+  });
+  const summaries = edit && [
+    clock(edit.start) + " – " + clock(edit.end),
+    edit.title || t("addTitle"),
+    edit.subtitles
+      ? t("on") +
+        " · " +
+        (effects.find(([k]) => k === edit.captionStyle?.effect)?.[1] ?? "")
+      : t("off"),
+    ready ? t("mp4Exported") : t("mp4Format"),
+  ];
+  const titleY = style && style.x === 50 ? style.y : null;
+  const bodies = edit &&
+    row && [
+      <>
+        <p className="helper">{t("cutHint")}</p>
+        <div className="trim-fields">
+          {["start", "end"].map((key) => (
+            <div className="field" key={key}>
+              <span className="field-label">{t(key)}</span>
+              <Seconds
+                label={t("inSeconds", { label: t(key) })}
+                value={edit[key]}
+                onCommit={(v) => trimTo(key, v)}
+              />
+            </div>
+          ))}
+          <small>{t("trimShortcuts")}</small>
+        </div>
+        <div className="line duration">
+          <span>{t("trimmedDuration")}</span>
+          <b>{clock(edit.end - edit.start)}</b>
+        </div>
+        <More>
+          <h3>{t("framing")}</h3>
+          {row.framing && (
+            <FramePicker
+              row={row}
+              frame={edit.frame}
+              busy={busy}
+              notify={notify}
+              onApply={(frame) => action("reframe", { frame })}
+            />
+          )}
+          <label className="field">
+            <span className="field-label">
+              {t("zoom")}
+              <small>{t("percent", { value: Math.round(zoom * 100) })}</small>
+            </span>
+            <Slider
+              min={cropLogo ? 1.15 : 1}
+              max="2"
+              step=".01"
+              value={zoom}
+              onChange={(e) => patch({ zoom: +e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span className="field-label">
+              {t("pan")}
+              <small>{t("percent", { value: edit.pan })}</small>
+            </span>
+            <Slider
+              disabled={zoom === 1}
+              min="0"
+              max="100"
+              value={edit.pan}
+              onChange={(e) => patch({ pan: +e.target.value })}
+            />
+          </label>
+          <hr />
+          <h3>{t("logoLabel")}</h3>
+          <div className="field">
+            <span className="field-label">{t("logoPosition")}</span>
+            <Dropdown
+              label={t("logoPosition")}
+              value={edit.logo}
+              onChange={(logo) =>
+                patch({
+                  logo,
+                  logoPos:
+                    defaults.logo && ["left", "right"].includes(logo)
+                      ? logoCorner(logo)
+                      : null,
+                })
+              }
+              options={[
+                ["original", t(row.unbranded ? "default" : "original")],
+                ["left", t("left")],
+                ["right", t("right")],
+                ["off", t("hide")],
+              ]}
+            />
+          </div>
+          <p className="helper">
+            {row.unbranded
+              ? edit.logo !== "off" && t("moveLogo")
+              : cropLogo
+                ? t("removeLogo") + (edit.logo !== "off" ? t("moveLogo") : "")
+                : t("originalLogo")}
+          </p>
+          {positions.logo && logoMoved && (
+            <button
+              className="line-btn"
+              onClick={() => patch({ logoPos: null })}
+            >
+              <RotateCcw />
+              {t("resetLogo")}
+            </button>
+          )}
+          <DefaultRow
+            hint={t("logoDefaultHint")}
+            disabled={!positions.logo || !settings.config}
+            onSave={() => savePosition("logo")}
+          />
+        </More>
+      </>,
+      <>
+        <button className="ai ai-wide" onClick={() => action("ai")}>
+          <Sparkles />
+          {t("generateAll")}
+        </button>
+        <label className="field">
+          <span className="field-label">
+            {t("title")}
+            <small>
+              {t("titleLength", { count: edit.title.length, limit: 56 })}
+            </small>
+          </span>
+          <input
+            maxLength={56}
+            placeholder={t("addTitle")}
+            value={edit.title}
+            onChange={(e) =>
+              patch({
+                title: e.target.value,
+                overlay: edit.title ? edit.overlay : true,
+              })
+            }
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("description")}</span>
+          <textarea
+            maxLength={4000}
+            placeholder={t("addDescription")}
+            value={edit.description}
+            onChange={(e) => patch({ description: e.target.value })}
+          />
+        </label>
+        <label className="toggle">
+          {t("overlay")}
+          <input
+            type="checkbox"
+            checked={edit.overlay}
+            onChange={(e) => {
+              if (e.target.checked) seek(from);
+              patch({ overlay: e.target.checked });
+            }}
+          />
+        </label>
+        {edit.overlay && style && (
+          <More
+            className="title-config"
+            onOpen={(open) => {
+              if (!open) return;
+              setPreview(false);
+              player.current?.pause();
+              seek(from);
+            }}
+          >
+            <div className="field">
+              <span className="field-label">
+                {t("titleStyle")}
+                <small>{designs[style.design]?.name[lang] || t("brand")}</small>
+              </span>
+              <div className="designs" role="group" aria-label={t("styles")}>
+                {Object.entries(designs).map(([key, { name }]) => (
+                  <button
+                    key={key}
+                    aria-pressed={key === style.design}
+                    onClick={() =>
+                      changeStyle({
+                        design: key,
+                        autoDesign: false,
+                        ...(key === "frogius"
+                          ? { color: "#5ad15e", autoColor: false }
+                          : {}),
+                      })
+                    }
+                  >
+                    <img src={"/designs/" + key + ".png"} alt="" />
+                    {name[lang] ?? name.en}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <hr />
+            <label className="toggle">
+              {t("autoDesign")}
+              <input
+                type="checkbox"
+                checked={style.autoDesign}
+                onChange={(e) => changeStyle({ autoDesign: e.target.checked })}
+              />
+            </label>
+            <label className="toggle">
+              {t("autoColor")}
+              <input
+                type="checkbox"
+                checked={style.autoColor}
+                onChange={(e) => changeStyle({ autoColor: e.target.checked })}
+              />
+            </label>
+            <label className="color-row">
+              {t("accent")}
+              <span>
+                <small>{style.color}</small>
+                <input
+                  type="color"
+                  value={style.color}
+                  onChange={(e) =>
+                    changeStyle({ color: e.target.value, autoColor: false })
+                  }
+                />
+              </span>
+            </label>
+            <p className="helper">{t("manualHint")}</p>
+            <hr />
+            <LineSplit
+              title={edit.title}
+              split={style.split || 0}
+              change={(split) => changeStyle({ split })}
+            />
+            <Seg
+              label={t("position")}
+              value={titleY}
+              options={[
+                [25, t("top")],
+                [50, t("middle")],
+                [60, t("bottom")],
+              ]}
+              onChange={(y) => changeStyle({ x: 50, y })}
+            />
+            <p className="helper">{t("dragTitle")}</p>
+            <label className="field">
+              <span className="field-label">
+                {t("size")}
+                <small>{t("pixels", { value: style.size })}</small>
+              </span>
+              {label?.fit && label.fit < style.size && (
+                <em className="hint">{t("titleFit", { fit: label.fit })}</em>
+              )}
+              <Slider
+                min={36}
+                max={112}
+                value={style.size}
+                onChange={(e) => changeStyle({ size: +e.target.value })}
+              />
+            </label>
+            <Seg
+              label={t("displayTime")}
+              value={style.seconds ? "first" : "whole"}
+              options={[
+                ["first", t("firstSeconds")],
+                ["whole", t("wholeClip")],
+              ]}
+              onChange={(v) => changeStyle({ seconds: v === "whole" ? 0 : 5 })}
+            />
+            {style.seconds > 0 && (
+              <Dropdown
+                label={t("displayTime")}
+                value={style.seconds}
+                onChange={(seconds) => changeStyle({ seconds })}
+                options={[1, 2, 3, 4, 5, 6, 8, 10, 15].map((seconds) => [
+                  seconds,
+                  t("fromStart", { seconds }),
+                ])}
+              />
+            )}
+            <DefaultRow
+              hint={t("titleDefaultHint")}
+              disabled={!positions.title || !settings.config}
+              onSave={() => savePosition("title")}
+            />
+          </More>
+        )}
+      </>,
+      <>
+        <label className="toggle">
+          <span>
+            <Captions />
+            {t("speech")}
+          </span>
+          <input
+            type="checkbox"
+            checked={edit.subtitles}
+            onChange={(e) =>
+              e.target.checked ? openCaptions() : patch({ subtitles: false })
+            }
+          />
+        </label>
+        {!edit.subtitles && <p className="helper">{t("speechHint")}</p>}
+        {final && edit.subtitles && (
+          <button className="line-btn" onClick={openCaptions}>
+            {t("backToCaptions")}
+          </button>
+        )}
+        {edit.subtitles && edit.captionStyle && (
+          <>
+            {modelHelp}
+            {!final && captionError && (
+              <div className="caption-error">
+                {!modelError && <p role="alert">{captionError}</p>}
+                <button
+                  className="line-btn"
+                  onClick={() => {
+                    if (!words) setSpeech(null);
+                    setRetry((n) => n + 1);
+                  }}
+                >
+                  {t("retry")}
+                </button>
+              </div>
+            )}
+            <div className="field">
+              <span className="field-label">{t("effect")}</span>
+              <Dropdown
+                label={t("effect")}
+                value={edit.captionStyle.effect}
+                onChange={(effect) =>
+                  patch({ captionStyle: { ...edit.captionStyle, effect } })
+                }
+                options={effects}
+              />
+            </div>
+            <button className="line-btn edit-captions" onClick={openWords}>
+              <Captions />
+              {t("editWords")}
+            </button>
+            {!final && !words && !captionError && (
+              <small role="status">{t("transcribing")}</small>
+            )}
+            {enabled && words?.length > 0 && !track && (
+              <small role="status">{t("preparingCaptions")}</small>
+            )}
+            <More className="captions" onOpen={setCaptionsOpen}>
+              <CaptionStyle
+                style={edit.captionStyle}
+                patch={patch}
+                notify={notify}
+                open={captionsOpen}
+              />
+              <div className="line caption-position">
+                <span>{t("captionPosition")}</span>
+                <button
+                  className="link"
+                  disabled={
+                    edit.captionY == null ||
+                    edit.captionY === defaults.captions?.y
+                  }
+                  onClick={() => patch({ captionY: null })}
+                >
+                  <RotateCcw />
+                  {t(defaults.captions ? "default" : "automatic")}
+                </button>
+              </div>
+              <p className="helper">{t("captionHint")}</p>
+              <DefaultRow
+                hint={t("captionDefaultHint")}
+                disabled={!positions.captions || !settings.config}
+                onSave={() => savePosition("captions")}
+              />
+            </More>
+          </>
+        )}
+      </>,
+      <div className="publish">
+        <section>
+          <h3>{t("file")}</h3>
+          <p>
+            {t("fileInfo", { duration: clock(edit.end - edit.start) })}
+            {ready && " · " + t("exported")}
+          </p>
+        </section>
+        <section>
+          <h3>{t("uploadHeading")}</h3>
+          <div className="pair">
+            <button
+              className="soft"
+              disabled={!ready || !edit.title.trim()}
+              onClick={() => action("upload")}
+            >
+              <Youtube />
+              {t("youtubePrivate")}
+            </button>
+            <button
+              className="soft"
+              disabled={!ready}
+              onClick={() => action("TikTok")}
+            >
+              <Upload />
+              {t("tiktokManual")}
+            </button>
+          </div>
+          <p className="helper">
+            {ready
+              ? t(
+                  settings.youtube?.source === "opendeck"
+                    ? "openDeckUpload"
+                    : "uploadHint",
+                )
+              : t("exportHint")}
+          </p>
+        </section>
+        <section>
+          <h3>{t("optional")}</h3>
+          <div className="pair">
+            <button
+              className="line-btn"
+              disabled={!ready}
+              onClick={() => action("YouTube")}
+            >
+              <ExternalLink />
+              {t("openStudio")}
+            </button>
+            <button className="line-btn" onClick={() => action("copy")}>
+              <Copy />
+              {t("copyDescription")}
+            </button>
+            <button
+              className="line-btn"
+              disabled={!ready}
+              onClick={() => setPublishing(true)}
+            >
+              <Check />
+              {t("markPublished")}
+            </button>
+          </div>
+        </section>
+      </div>,
+    ];
   return (
     <>
       <header>
@@ -1478,111 +2166,86 @@ function App() {
             <span>{t("product").toUpperCase()}</span>
           </span>
         </div>
-
         <div className="status">
-          {dirty && (
-            <div className="unsaved" role="note">
-              <PencilLine />
-              <span>
-                <strong>{t("unsaved")}</strong>
-                <small>{t("unsavedHint")}</small>
-              </span>
-              <button className="bare" onClick={revert}>
-                <RotateCcw />
-                {t("undo")}
-              </button>
-            </div>
-          )}
-        </div>
-        <div className="actions">
           {downloads.length > 0 && (
             <button
               className="model-progress"
               onClick={openModels}
               title={t("models")}
-              aria-label={t("downloading", {
-                progress,
-              })}
+              aria-label={t("downloading", { progress })}
             >
               <Download />
               {t("percent", { value: progress })}
             </button>
           )}
-          <Dropdown
-            className="language"
-            label={t("language") + " · " + t(lang)}
-            icon={<Languages />}
-            value={lang}
-            display={lang.toUpperCase()}
-            options={languages}
-            onChange={settings.changeLanguage}
-            disabled={!settings.config || settings.switching}
-          />
+        </div>
+        <div className="head-actions">
           <button
-            className="settings-button"
-            title={t("settings")}
-            aria-label={t("settings")}
-            aria-haspopup="dialog"
-            onClick={() => settings.open("language")}
+            className="revert"
+            title={t("revertHint")}
+            disabled={!row || !!busy || !dirty}
+            onClick={revert}
           >
-            <Settings />
+            <Undo2 />
+            {t("revert")}
           </button>
           <button
+            className="line-btn"
+            title={t("history")}
+            disabled={!row}
+            onClick={() => setHistoryOpen(true)}
+          >
+            <History />
+            {t("historyShort")}
+          </button>
+          <button
+            className="primary"
+            title={t("saveHint")}
             disabled={!row || !!busy || !dirty}
             onClick={() => action("save")}
           >
             <Save />
             {t("save")}
           </button>
-          <button
-            className="primary"
-            disabled={!row || !!busy}
-            onClick={() => action("export")}
-          >
-            <Download />
-            {t("exportMp4")}
-          </button>
         </div>
       </header>
       <main inert={!!busy}>
         <aside>
-          <div className="line">
-            <h2>
-              {t("library")}{" "}
-              <small title={t("clipCount", { count: list.length })}>
-                {list.length}
-              </small>
-            </h2>
-            <button
-              title={t("openLibrary")}
-              className="bare"
-              onClick={() => action("folder")}
+          <div className="line rail-head">
+            <h2>{t("library")}</h2>
+            <small
+              className="count"
+              title={t("clipCount", { count: list.length })}
             >
-              <FolderOpen />
-            </button>
+              {shown.length} / {list.length}
+            </small>
           </div>
-          <label className="search">
-            <Search />
-            <input
-              aria-label={t("search")}
-              placeholder={t("search")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
+          <div className="rail-tools">
+            <label className="search">
+              <Search />
+              <input
+                type="search"
+                aria-label={t("search")}
+                placeholder={t("search")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <Dropdown
+              className="sort"
+              icon={<ArrowDownUp />}
+              display=""
+              value={sort}
+              onChange={(v) => {
+                setSort(v);
+                localStorage.setItem("sort", v);
+              }}
+              label={t("sort")}
+              options={Object.keys(sorts).map((key) => [key, t("sort." + key)])}
             />
-          </label>
-          <Dropdown
-            className="sort"
-            icon={<ArrowDownUp />}
-            value={sort}
-            onChange={(v) => {
-              setSort(v);
-              localStorage.setItem("sort", v);
-            }}
-            label={t("sort")}
-            options={Object.keys(sorts).map((key) => [key, t("sort." + key)])}
-          />
+          </div>
           <div className="items">
-            {filtered.map((r) => (
+            {shown.map((r) => (
               <div
                 key={r.id}
                 className={"entry " + (r.id === id ? "active" : "")}
@@ -1616,7 +2279,7 @@ function App() {
                 </button>
               </div>
             ))}
-            {!filtered.length && (
+            {!shown.length && (
               <p>
                 {loading
                   ? t("loading")
@@ -1626,19 +2289,31 @@ function App() {
               </p>
             )}
           </div>
-          <button
-            className="footer"
-            onClick={chooseFolder}
-            title={t("folderTitle", { folder })}
-          >
-            <FolderCog />
-            <div>
-              {t("saveFolder")}
-              <strong dir="rtl">
-                <bdi dir="ltr">{folder}</bdi>
-              </strong>
+          <div className="rail-foot">
+            <small role="status">
+              {searching
+                ? t("searchResults", { count: filtered.length })
+                : t("recentSummary", { count: shown.length })}
+            </small>
+            <div className="foot-links">
+              <button
+                className="text-btn"
+                title={t("folderTitle", { folder })}
+                onClick={() => action("folder")}
+              >
+                <FolderOpen />
+                {t("clipsFolder")}
+              </button>
+              <button
+                className="text-btn settings-button"
+                aria-haspopup="dialog"
+                onClick={() => settings.open("general")}
+              >
+                <Settings />
+                {t("settings")}
+              </button>
             </div>
-          </button>
+          </div>
         </aside>
         {!row || !edit ? (
           <section className="empty">
@@ -1654,7 +2329,10 @@ function App() {
                   <em>{t("aspect")}</em>
                 </span>
                 {ready && (
-                  <button onClick={() => setPreview(!preview)}>
+                  <button
+                    className="line-btn"
+                    onClick={() => setPreview(!preview)}
+                  >
                     {final ? t("showProject") : t("showExport")}
                   </button>
                 )}
@@ -1683,7 +2361,8 @@ function App() {
                         edit.pan + "% " + (cropLogo ? 100 : 50) + "%",
                     }}
                     onLoadedMetadata={() => {
-                      if (tab === "captions" && !final) setFocusSpeech(true);
+                      if (step === 3 && wordsOpen && !final)
+                        setFocusSpeech(true);
                       if (from > 0) seek(from);
                       else setPos(0);
                     }}
@@ -1955,535 +2634,180 @@ function App() {
                   {mute ? <VolumeX /> : <Volume2 />}
                 </button>
               </div>
-              <div className="trim">
-                <div className="line">
-                  <span>
-                    <Scissors />
-                    {t("trim")}
-                  </span>
-                  <em>
-                    {(edit.end - edit.start).toFixed(1)} {t("seconds")}
-                  </em>
-                </div>
-                {["start", "end"].map((key, i) => {
-                  const trim = (value) => {
-                    let t = Math.min(row.initial.duration, Math.max(0, value));
-                    t = i
-                      ? Math.max(edit.start + 0.1, t)
-                      : Math.min(edit.end - 0.1, t);
-                    patch({ [key]: t });
+              {!final && (
+                <TrimTrack
+                  duration={row.initial.duration}
+                  start={edit.start}
+                  end={edit.end}
+                  pos={pos}
+                  thumb={row.thumb}
+                  onTrim={trimTo}
+                  onSeek={(v) => {
                     player.current?.pause();
-                    if (!final) seek(t);
-                  };
-                  return (
-                    <div className="trim-row" key={key}>
-                      <span>{t(key)}</span>
-                      <Slider
-                        aria-label={t(key)}
-                        min={0}
-                        step="any"
-                        max={row.initial.duration}
-                        value={edit[key]}
-                        onChange={(e) => trim(+e.target.value)}
-                      />
-                      <Seconds
-                        label={t("inSeconds", { label: t(key) })}
-                        value={edit[key]}
-                        onCommit={trim}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+                    seek(v);
+                  }}
+                />
+              )}
             </section>
             <article>
-              <nav>
-                {[
-                  ["clip", SlidersHorizontal],
-                  ["captions", Captions],
-                  ["publish", Send],
-                  ["history", History],
-                ].map(([label, Icon]) => (
-                  <button
-                    key={label}
-                    data-tab={label}
-                    onClick={() =>
-                      label === "captions" ? openCaptions() : setTab(label)
+              <fieldset className="steps" disabled={!!busy}>
+                <div
+                  className="step-progress"
+                  aria-label={t("stepOf", { step, name: stepNames[step - 1] })}
+                >
+                  <div className="bars">
+                    {stepNames.map((name, i) => (
+                      <i
+                        key={name}
+                        className={
+                          i + 1 < step ? "done" : i + 1 === step ? "on" : ""
+                        }
+                      />
+                    ))}
+                  </div>
+                  <small>
+                    {t("stepOf", { step, name: stepNames[step - 1] })}
+                  </small>
+                </div>
+                {stepNames.map((name, i) => (
+                  <section
+                    key={name}
+                    data-step={i + 1}
+                    className={
+                      "step " +
+                      (step === i + 1 ? "open" : step > i + 1 ? "done" : "")
                     }
-                    className={tab === label ? "selected" : ""}
                   >
-                    <Icon />
-                    {t("tab." + label)}
-                  </button>
-                ))}
-              </nav>
-              <fieldset key={tab} disabled={!!busy}>
-                {tab === "clip" ? (
-                  <>
-                    <div className="line">
-                      <h2>{t("content")}</h2>
-                      <button className="ai" onClick={() => action("ai")}>
-                        <Sparkles />
-                        {t("generate")}
-                      </button>
-                    </div>
-                    <label>
-                      {t("title")}{" "}
-                      <small>
-                        {t("titleLength", {
-                          count: edit.title.length,
-                          limit: 56,
-                        })}
-                      </small>
-                      <input
-                        maxLength={56}
-                        placeholder={t("addTitle")}
-                        value={edit.title}
-                        onChange={(e) =>
-                          patch({
-                            title: e.target.value,
-                            overlay: edit.title ? edit.overlay : true,
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      {t("description")}
-                      <textarea
-                        maxLength={4000}
-                        placeholder={t("addDescription")}
-                        value={edit.description}
-                        onChange={(e) => patch({ description: e.target.value })}
-                      />
-                    </label>
-                    <label className="toggle">
-                      {t("overlay")}
-                      <input
-                        type="checkbox"
-                        checked={edit.overlay}
-                        onChange={(e) => {
-                          if (e.target.checked) seek(from);
-                          patch({ overlay: e.target.checked });
-                        }}
-                      />
-                    </label>
-                    {edit.overlay && style && (
-                      <LineSplit
-                        title={edit.title}
-                        split={style.split || 0}
-                        change={(split) => changeStyle({ split })}
-                      />
-                    )}
-                    {edit.overlay && style && (
-                      <details className="title-config">
-                        <summary
-                          onClick={(e) => {
-                            if (!e.currentTarget.parentElement.open) {
-                              setPreview(false);
-                              player.current?.pause();
-                              seek(from);
-                            }
-                          }}
-                        >
-                          <ChevronRight aria-hidden="true" />
-                          {t("titleSettings")}
-                        </summary>
-                        <div className="design-head">
-                          <strong>
-                            {designs[style.design]?.name[lang] || t("brand")}
-                          </strong>
-                          <button
-                            className="ai"
-                            onClick={() => action("design")}
-                          >
-                            <Sparkles />
-                            {t("matchStyle")}
-                          </button>
-                        </div>
-                        <div
-                          className="designs"
-                          role="group"
-                          aria-label={t("styles")}
-                        >
-                          {Object.entries(designs).map(([key, { name }]) => (
-                            <button
-                              key={key}
-                              aria-pressed={key === style.design}
-                              onClick={() =>
-                                changeStyle({
-                                  design: key,
-                                  autoDesign: false,
-                                  ...(key === "frogius"
-                                    ? { color: "#5ad15e", autoColor: false }
-                                    : {}),
-                                })
-                              }
-                            >
-                              <img src={"/designs/" + key + ".png"} alt="" />
-                              {name[lang] ?? name.en}
-                            </button>
-                          ))}
-                        </div>
-                        <label className="toggle">
-                          {t("autoDesign")}
-                          <input
-                            type="checkbox"
-                            checked={style.autoDesign}
-                            onChange={(e) =>
-                              changeStyle({ autoDesign: e.target.checked })
-                            }
-                          />
-                        </label>
-                        <label className="toggle">
-                          {t("autoColor")}
-                          <input
-                            type="checkbox"
-                            checked={style.autoColor}
-                            onChange={(e) =>
-                              changeStyle({ autoColor: e.target.checked })
-                            }
-                          />
-                        </label>
-                        <p>{t("manualHint")}</p>
-                        <div className="line">
-                          <strong>{t("accent")}</strong>
-                          <button
-                            className="ai"
-                            onClick={() => action("color")}
-                          >
-                            <Sparkles />
-                            {t("matchColor")}
-                          </button>
-                        </div>
-                        <input
-                          type="color"
-                          aria-label={t("accent")}
-                          value={style.color}
-                          onChange={(e) =>
-                            changeStyle({
-                              color: e.target.value,
-                              autoColor: false,
-                            })
-                          }
-                        />
-                        <hr />
-                        <p>{t("dragTitle")}</p>
-                        <div className="positions">
-                          {[
-                            [t("top"), 25],
-                            [t("middle"), 50],
-                            [t("bottom"), 60],
-                          ].map(([name, y]) => (
-                            <button
-                              key={name}
-                              aria-pressed={style.y === y && style.x === 50}
-                              onClick={() => changeStyle({ x: 50, y })}
-                            >
-                              {name}
-                            </button>
-                          ))}
-                          {positionButton("title")}
-                        </div>
-                        {[
-                          ["x", t("horizontal")],
-                          ["y", t("vertical")],
-                          ["size", t("size")],
-                        ].map(([key, name]) => (
-                          <label key={key}>
-                            {name}
-                            <small>
-                              {t(key === "size" ? "pixels" : "percent", {
-                                value: style[key],
-                              })}
-                            </small>
-                            {key === "size" &&
-                              label?.fit &&
-                              label.fit < style.size && (
-                                <em className="hint">
-                                  {t("titleFit", { fit: label.fit })}
-                                </em>
-                              )}
-                            <Slider
-                              min={key === "size" ? 36 : 0}
-                              max={key === "size" ? 112 : 100}
-                              value={style[key]}
-                              onChange={(e) =>
-                                changeStyle({ [key]: +e.target.value })
-                              }
-                            />
-                          </label>
-                        ))}
-                        <label>
-                          {t("displayTime")}
-                          <Dropdown
-                            value={style.seconds}
-                            onChange={(seconds) => changeStyle({ seconds })}
-                            options={[1, 2, 3, 4, 5, 6, 8, 10, 15, 0].map(
-                              (seconds) => [
-                                seconds,
-                                seconds
-                                  ? t("fromStart", { seconds })
-                                  : t("wholeClip"),
-                              ],
-                            )}
-                          />
-                        </label>
-                      </details>
-                    )}
-                    <button className="edit-captions" onClick={openCaptions}>
-                      <Captions />
-                      {edit.subtitles
-                        ? t("editCaptions")
-                        : t("enableEditCaptions")}
-                    </button>
-                    {modelHelp}
-                    <hr />
-                    <h2>{t("framing")}</h2>
-                    {row.framing && (
-                      <FramePicker
-                        row={row}
-                        frame={edit.frame}
-                        busy={busy}
-                        notify={notify}
-                        onApply={(frame) => action("reframe", { frame })}
-                      />
-                    )}
-                    <label>
-                      {t("zoom")}{" "}
-                      <small>
-                        {t("percent", { value: Math.round(zoom * 100) })}
-                      </small>
-                      <Slider
-                        min={cropLogo ? 1.15 : 1}
-                        max="2"
-                        step=".01"
-                        value={zoom}
-                        onChange={(e) => patch({ zoom: +e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      {t("pan")}{" "}
-                      <small>{t("percent", { value: edit.pan })}</small>
-                      <Slider
-                        disabled={zoom === 1}
-                        min="0"
-                        max="100"
-                        value={edit.pan}
-                        onChange={(e) => patch({ pan: +e.target.value })}
-                      />
-                    </label>
-                    <div className="line">
-                      <strong>{t("logoLabel")}</strong>
-                      {positionButton("logo")}
-                    </div>
-                    <Dropdown
-                      label={t("logoLabel")}
-                      value={edit.logo}
-                      onChange={(logo) =>
-                        patch({
-                          logo,
-                          logoPos:
-                            defaults.logo && ["left", "right"].includes(logo)
-                              ? logoCorner(logo)
-                              : null,
-                        })
-                      }
-                      options={[
-                        ["original", t(row.unbranded ? "default" : "original")],
-                        ["left", t("left")],
-                        ["right", t("right")],
-                        ["off", t("hide")],
-                      ]}
-                    />
-                    {row.unbranded ? (
-                      edit.logo !== "off" && <p>{t("moveLogo")}</p>
-                    ) : cropLogo ? (
-                      <p>
-                        {t("removeLogo")}
-                        {edit.logo !== "off" && t("moveLogo")}
-                      </p>
-                    ) : (
-                      <p>{t("originalLogo")}</p>
-                    )}
-                    {positions.logo && logoMoved && (
-                      <button onClick={() => patch({ logoPos: null })}>
-                        <RotateCcw />
-                        {t("resetLogo")}
-                      </button>
-                    )}
-                    <button disabled={!dirty} onClick={revert}>
-                      <RotateCcw />
-                      {t("undoAll")}
-                    </button>
-                  </>
-                ) : tab === "captions" ? (
-                  <>
-                    <label className="toggle">
-                      <span>
-                        <Captions />
-                        {t("speech")}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={edit.subtitles}
-                        onChange={(e) =>
-                          e.target.checked
-                            ? openCaptions()
-                            : patch({ subtitles: false })
-                        }
-                      />
-                    </label>
-                    {!edit.subtitles && <p>{t("speechHint")}</p>}
-                    {final && edit.subtitles && (
-                      <button onClick={openCaptions}>
-                        {t("backToCaptions")}
-                      </button>
-                    )}
-                    {edit.subtitles && edit.captionStyle && (
-                      <>
-                        {modelHelp}
-                        {!final && captionError && (
-                          <div>
-                            {!modelError && <p role="alert">{captionError}</p>}
-                            <button
-                              onClick={() => {
-                                if (!words) setSpeech(null);
-                                setRetry((n) => n + 1);
-                              }}
-                            >
-                              {t("retry")}
-                            </button>
-                          </div>
-                        )}
-                        {!final &&
-                          (!words ? (
-                            !captionError && (
-                              <small role="status">{t("transcribing")}</small>
-                            )
-                          ) : !words.some(
-                              (w) =>
-                                w.end > from && w.start < to && w.end > w.start,
-                            ) ? (
-                            <small>{t("noWords")}</small>
-                          ) : (
-                            <section className="transcript">
-                              <h2>{t("editCaptions")}</h2>
-                              <small>{t("transcriptHint")}</small>
-                              <button
-                                className="delete-skipped"
-                                disabled={!skipped.length}
-                                onClick={() =>
-                                  patch({
-                                    words: removeWords(
-                                      words,
-                                      new Set(
-                                        skipped.map((w) => words.indexOf(w)),
-                                      ),
-                                    ),
-                                  })
-                                }
-                              >
-                                <Trash2 />{" "}
-                                {t("deleteSkipped", { count: skipped.length })}
-                              </button>
-                              {wordList}
-                            </section>
-                          ))}
-                        {enabled && words?.length > 0 && !track && (
-                          <small role="status">{t("preparingCaptions")}</small>
-                        )}
-                        <div className="caption-position">
-                          <span>{t("captionPosition")}</span>
-                          <button
-                            disabled={
-                              edit.captionY == null ||
-                              edit.captionY === defaults.captions?.y
-                            }
-                            onClick={() => patch({ captionY: null })}
-                          >
-                            {t(defaults.captions ? "default" : "automatic")}
-                          </button>
-                          {positionButton("captions")}
-                        </div>
-                        <CaptionSettings
-                          style={edit.captionStyle}
-                          patch={patch}
-                          notify={notify}
-                        />
-                      </>
-                    )}
-                  </>
-                ) : tab === "history" ? (
-                  <>
-                    <h2>{t("history")}</h2>
-                    {row.history.length === 0 && <p>{t("historyHint")}</p>}
-                    {row.history.map((h, i) => (
-                      <div className="event" key={i}>
-                        <small>{h.date}</small>
-                        {h.label}
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <h2>{t("tab.publish")}</h2>
-                    <p>{ready ? t("readyHint") : t("exportHint")}</p>
-                    <button onClick={() => action("open")}>
-                      <FolderOpen />
-                      {ready ? t("openExport") : t("clipFolder")}
-                    </button>
-                    <button onClick={() => action("copy")}>
-                      <Copy />
-                      {t("copy")}
-                    </button>
-                    <hr />
-                    <h2>{t("shorts")}</h2>
-                    <p>
-                      {t(
-                        settings.youtube?.source === "opendeck"
-                          ? "openDeckUpload"
-                          : "uploadHint",
-                      )}
-                    </p>
                     <button
-                      disabled={!ready || !edit.title.trim()}
-                      onClick={() => action("upload")}
+                      className="step-head"
+                      aria-expanded={step === i + 1}
+                      onClick={() => setStep(i + 1)}
                     >
-                      <CloudUpload />
-                      {t("upload")}
+                      <span className="step-no">
+                        {step > i + 1 ? <Check /> : i + 1}
+                      </span>
+                      <span className="step-name">
+                        <strong>{name}</strong>
+                        {step !== i + 1 && <small>{summaries[i]}</small>}
+                      </span>
+                      <ChevronDown className="chevron" aria-hidden="true" />
                     </button>
-                    {["YouTube", "TikTok"].map((channel) => (
-                      <React.Fragment key={channel}>
-                        {channel === "TikTok" && (
-                          <>
-                            <hr />
-                            <h2>{t("TikTok")}</h2>
-                            <p>{t("tiktokHint")}</p>
-                          </>
-                        )}
-                        <button
-                          disabled={!ready}
-                          onClick={() => action(channel)}
-                        >
-                          {t("studio", { channel: t(channel) })}
-                          <ExternalLink />
-                        </button>
-                        <button
-                          disabled={!ready}
-                          onClick={() => action("marked", { channel })}
-                        >
-                          <Check />
-                          {t("mark")}
-                        </button>
-                      </React.Fragment>
-                    ))}
-                  </>
-                )}
+                    {step === i + 1 && (
+                      <div className="step-body">{bodies[i]}</div>
+                    )}
+                  </section>
+                ))}
               </fieldset>
+              <div className="step-actions">
+                {step < 4 ? (
+                  <button
+                    className="primary next"
+                    onClick={() => setStep(step + 1)}
+                  >
+                    <span className="next-text">
+                      <small>{t("stepCount", { step: step + 1 })}</small>
+                      <span>
+                        <em>{t("next")}</em> {stepNames[step]}
+                      </span>
+                    </span>
+                    <span className="next-arrow">
+                      <ArrowRight />
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    className="primary export"
+                    disabled={!!busy}
+                    onClick={() => action("export")}
+                  >
+                    <Download />
+                    {t("exportMp4")}
+                  </button>
+                )}
+              </div>
             </article>
           </>
         )}
       </main>
+      <Modal
+        open={historyOpen && !!row}
+        title={t("history")}
+        onClose={() => setHistoryOpen(false)}
+      >
+        {row && (
+          <>
+            <strong className="modal-subject">{title(row)}</strong>
+            {row.history.length === 0 && <p>{t("historyHint")}</p>}
+            {row.history.map((h, i) => (
+              <div className="event" key={i}>
+                <small>{h.date}</small>
+                {h.label}
+              </div>
+            ))}
+          </>
+        )}
+      </Modal>
+      <Modal
+        open={publishing && ready}
+        title={t("markPublished")}
+        onClose={() => setPublishing(false)}
+      >
+        <p>{t("markWhere")}</p>
+        <div className="pair">
+          {["YouTube", "TikTok"].map((channel) => (
+            <button
+              key={channel}
+              className="line-btn"
+              onClick={() => {
+                setPublishing(false);
+                action("marked", { channel });
+              }}
+            >
+              <Check />
+              {t(channel)}
+            </button>
+          ))}
+        </div>
+      </Modal>
+      <Modal
+        open={wordsOpen && !!edit?.subtitles && !final}
+        title={t("editWords")}
+        className="words-modal"
+        onClose={() => setWordsOpen(false)}
+      >
+        {!wordsOpen ? null : !words ? (
+          !captionError && <small role="status">{t("transcribing")}</small>
+        ) : !words.some(
+            (w) => w.end > from && w.start < to && w.end > w.start,
+          ) ? (
+          <small>{t("noWords")}</small>
+        ) : (
+          <section className="transcript">
+            <small>{t("transcriptHint")}</small>
+            <button
+              className="line-btn delete-skipped"
+              disabled={!skipped.length}
+              onClick={() =>
+                patch({
+                  words: removeWords(
+                    words,
+                    new Set(skipped.map((w) => words.indexOf(w))),
+                  ),
+                })
+              }
+            >
+              <Trash2 /> {t("deleteSkipped", { count: skipped.length })}
+            </button>
+            {wordList}
+          </section>
+        )}
+        <button
+          className="primary modal-done"
+          onClick={() => setWordsOpen(false)}
+        >
+          {t("done")}
+        </button>
+      </Modal>
       <dialog
         ref={confirm}
         aria-label={t("deleteQuestion")}
@@ -2527,6 +2851,7 @@ function App() {
           settings={settings}
           positions={positions}
           savePosition={savePosition}
+          saveAllDefaults={saveAllDefaults}
           languages={languages}
           chooseFolder={chooseFolder}
           busy={busy}
