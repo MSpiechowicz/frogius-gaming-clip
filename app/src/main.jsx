@@ -7,6 +7,7 @@ import {
   Languages,
   Settings,
   ChevronRight,
+  ChevronLeft,
   ChevronDown,
   CircleCheck,
   CircleAlert,
@@ -22,7 +23,6 @@ import {
   History,
   Save,
   Download,
-  SlidersHorizontal,
   Sparkles,
   Send,
   Film,
@@ -40,6 +40,10 @@ import {
   PencilLine,
   Plus,
   Crop,
+  Palette,
+  Type,
+  LayoutTemplate,
+  Image as ImageIcon,
   CornerDownLeft,
   ArrowRight,
   Undo2,
@@ -133,19 +137,56 @@ const folderOf = (r) => r.path.slice(0, r.path.lastIndexOf("/"));
 const title = (r) => r.edit.title || r.name.split(" ·")[0];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Gameplay frame over a still of the full 1920x1080 recording: drag to move, slider for width.
+// The picker unmounts with its group page: remember the last clip's
+// unapplied frame and loaded still so going back and forth loses neither.
+const frameMemory = { id: null, draft: null, from: null, still: null };
 function FramePicker({ row, frame, busy, onApply, notify }) {
   const t = useT();
   const base = row.framing.frame;
   const current = frame || base;
-  const [draft, setDraft] = useState(current);
-  const [still, setStill] = useState(null);
+  if (frameMemory.id !== row.id)
+    Object.assign(frameMemory, {
+      id: row.id,
+      draft: null,
+      from: null,
+      still: null,
+    });
+  // a remembered draft counts only while the applied frame is unchanged
+  const remembered =
+    frameMemory.draft &&
+    frameMemory.from.x === current.x &&
+    frameMemory.from.w === current.w
+      ? frameMemory.draft
+      : null;
+  const [draft, setDraftState] = useState(remembered || current);
+  const [still, setStill] = useState(frameMemory.still);
   const box = useRef();
-  useEffect(() => setDraft(current), [row.id, current.x, current.w]);
+  function setDraft(next) {
+    Object.assign(frameMemory, { draft: next, from: current });
+    setDraftState(next);
+  }
+  const mounted = useRef(false);
+  useEffect(() => {
+    // the first run keeps a remembered draft; a new frame or clip resets it
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    frameMemory.draft = null;
+    setDraftState(current);
+  }, [row.id, current.x, current.w]);
   useEffect(() => {
     let active = true;
+    if (frameMemory.still) {
+      setStill(frameMemory.still);
+      return;
+    }
     setStill(null);
     call("still", { id: row.id })
-      .then((url) => active && setStill(url))
+      .then((url) => {
+        if (frameMemory.id === row.id) frameMemory.still = url;
+        if (active) setStill(url);
+      })
       .catch((e) => active && notify(e, "error"));
     return () => {
       active = false;
@@ -208,7 +249,7 @@ function FramePicker({ row, frame, busy, onApply, notify }) {
           }}
         />
       </div>
-      <label>
+      <label data-setting="frameWidth">
         {t("frameWidth")}{" "}
         <small>
           {t("screenWidth", { width: Math.round((draft.w / 1920) * 100) })}
@@ -382,7 +423,12 @@ function LineSplit({ title, split, change }) {
   if (words.length < 2) return null;
   const one = split >= words.length;
   return (
-    <div className="line-split" role="group" aria-label={t("splitTitle")}>
+    <div
+      className="line-split"
+      role="group"
+      aria-label={t("splitTitle")}
+      data-setting="splitTitle"
+    >
       <strong>{t("titleLines")}</strong>
       <div className="split-words">
         {words.map((word, i) => (
@@ -413,13 +459,12 @@ function LineSplit({ title, split, change }) {
   );
 }
 
-// Caption look (font, size, colours, case) with a rendered sample while "More options" is open.
-function CaptionStyle({ style, patch, notify, open }) {
+// Caption look (font, size, colours, case) with a rendered sample while its page is open.
+function CaptionStyle({ style, patch, notify }) {
   const t = useT();
   const [sample, setSample] = useState("");
   const change = (x) => patch({ captionStyle: { ...style, ...x } });
   useEffect(() => {
-    if (!open) return;
     let active = true;
     const handle = setTimeout(
       () =>
@@ -434,11 +479,11 @@ function CaptionStyle({ style, patch, notify, open }) {
       active = false;
       clearTimeout(handle);
     };
-  }, [open, style]);
+  }, [style]);
   return (
     <>
       {sample && <img className="sample" src={sample} alt={t("sample")} />}
-      <div className="field">
+      <div className="field" data-setting="font">
         <span className="field-label">{t("font")}</span>
         <Dropdown
           label={t("font")}
@@ -456,7 +501,7 @@ function CaptionStyle({ style, patch, notify, open }) {
           ].map((font) => [font, t("font." + font)])}
         />
       </div>
-      <label className="field">
+      <label className="field" data-setting="captionSize">
         <span className="field-label">
           {t("size")}
           <small>{t("pixels", { value: style.size })}</small>
@@ -469,7 +514,7 @@ function CaptionStyle({ style, patch, notify, open }) {
         />
       </label>
       {style.effect !== "single" && (
-        <label className="color-row">
+        <label className="color-row" data-setting="textColor">
           {t("text")}
           <span>
             <small>{style.color}</small>
@@ -482,7 +527,7 @@ function CaptionStyle({ style, patch, notify, open }) {
         </label>
       )}
       {style.effect !== "plain" && (
-        <label className="color-row">
+        <label className="color-row" data-setting="highlight">
           {t("highlight")}
           <span>
             <small>{style.accent}</small>
@@ -494,7 +539,7 @@ function CaptionStyle({ style, patch, notify, open }) {
           </span>
         </label>
       )}
-      <label className="toggle">
+      <label className="toggle" data-setting="uppercase">
         {t("uppercase")}
         <input
           type="checkbox"
@@ -539,29 +584,441 @@ function Modal({ open, title, className = "", onClose, children }) {
     </dialog>
   );
 }
-// "More options": the collapsed, less-used settings of a step.
-function More({ className = "", onOpen, children }) {
-  const t = useT();
+// Lower-case, accent-free text so "zolty" finds "żółty".
+const norm = (s) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ł/g, "l");
+// Everything the panel search can open: its step, its group page (if any) and extra
+// keywords in both languages. The fallback is shown when the setting itself is hidden.
+const OPTIONS = [
+  {
+    id: "start",
+    labelKey: "start",
+    step: 1,
+    kw: "start begin cut trim poczatek przytnij",
+  },
+  {
+    id: "end",
+    labelKey: "end",
+    step: 1,
+    kw: "end finish cut trim koniec przytnij",
+  },
+  {
+    id: "frameWidth",
+    labelKey: "frameWidth",
+    step: 1,
+    group: "frame",
+    kw: "crop frame width kadr szerokosc",
+  },
+  {
+    id: "zoom",
+    labelKey: "zoom",
+    step: 1,
+    group: "frame",
+    kw: "zoom powiekszenie",
+  },
+  {
+    id: "pan",
+    labelKey: "pan",
+    step: 1,
+    group: "frame",
+    kw: "pan horizontal przesuniecie poziom",
+  },
+  {
+    id: "logoPosition",
+    labelKey: "logoPosition",
+    step: 1,
+    group: "logo",
+    kw: "logo branding znak",
+  },
+  {
+    id: "resetLogo",
+    labelKey: "resetLogo",
+    step: 1,
+    group: "logo",
+    kw: "logo reset przywroc",
+  },
+  {
+    id: "logoDefault",
+    labelKey: "saveAsDefault",
+    step: 1,
+    group: "logo",
+    kw: "logo domyslne default zapisz save",
+  },
+  {
+    id: "generateAll",
+    labelKey: "generateAll",
+    step: 2,
+    kw: "ai generate description generuj opis tytul",
+  },
+  { id: "title", labelKey: "title", step: 2, kw: "title name tytul nazwa" },
+  {
+    id: "description",
+    labelKey: "description",
+    step: 2,
+    kw: "description hashtags opis hashtagi tagi",
+  },
+  {
+    id: "overlay",
+    labelKey: "overlay",
+    step: 2,
+    kw: "overlay show hide title wyswietl pokaz ukryj tytul",
+  },
+  {
+    id: "titleStyle",
+    labelKey: "titleStyle",
+    step: 2,
+    group: "titleStyle",
+    kw: "style design template wzor szablon",
+  },
+  {
+    id: "autoDesign",
+    labelKey: "autoDesign",
+    step: 2,
+    group: "titleStyle",
+    kw: "ai auto style design automatyczny",
+  },
+  {
+    id: "autoColor",
+    labelKey: "autoColor",
+    step: 2,
+    group: "titleStyle",
+    kw: "ai auto color colour kolor automatyczny",
+  },
+  {
+    id: "accent",
+    labelKey: "accent",
+    step: 2,
+    group: "titleStyle",
+    kw: "accent color colour kolor akcent",
+  },
+  {
+    id: "splitTitle",
+    labelKey: "splitTitle",
+    step: 2,
+    group: "titleLayout",
+    kw: "line break split lines linie podzial lamanie",
+  },
+  {
+    id: "titlePosition",
+    labelKey: "position",
+    step: 2,
+    group: "titleLayout",
+    kw: "position top middle bottom pozycja gora srodek dol",
+  },
+  {
+    id: "titleSize",
+    labelKey: "size",
+    step: 2,
+    group: "titleLayout",
+    kw: "size scale rozmiar wielkosc",
+  },
+  {
+    id: "displayTime",
+    labelKey: "displayTime",
+    step: 2,
+    group: "titleLayout",
+    kw: "time duration seconds czas wyswietlania sekundy",
+  },
+  {
+    id: "titleDefault",
+    labelKey: "saveAsDefault",
+    step: 2,
+    group: "titleLayout",
+    kw: "default domyslne zapisz save",
+  },
+  {
+    id: "speech",
+    labelKey: "speech",
+    step: 3,
+    kw: "captions subtitles speech napisy podpisy mowa",
+  },
+  {
+    id: "effect",
+    labelKey: "effect",
+    step: 3,
+    fallback: "speech",
+    kw: "effect animation efekt animacja",
+  },
+  {
+    id: "editWords",
+    labelKey: "editWords",
+    step: 3,
+    fallback: "speech",
+    kw: "edit words transcript timestamps edytuj slowa transkrypcja czasy",
+  },
+  {
+    id: "font",
+    labelKey: "font",
+    step: 3,
+    group: "captionLook",
+    kw: "font typeface czcionka",
+  },
+  {
+    id: "captionSize",
+    labelKey: "size",
+    step: 3,
+    group: "captionLook",
+    kw: "size rozmiar wielkosc",
+  },
+  {
+    id: "textColor",
+    labelKey: "text",
+    step: 3,
+    group: "captionLook",
+    kw: "text color colour tekst kolor",
+  },
+  {
+    id: "highlight",
+    labelKey: "highlight",
+    step: 3,
+    group: "captionLook",
+    kw: "highlight color wyroznienie kolor",
+  },
+  {
+    id: "uppercase",
+    labelKey: "uppercase",
+    step: 3,
+    group: "captionLook",
+    kw: "uppercase capital caps wielkie litery",
+  },
+  {
+    id: "captionPosition",
+    labelKey: "captionPosition",
+    step: 3,
+    group: "captionLook",
+    kw: "position drag pozycja przeciagnij",
+  },
+  {
+    id: "captionDefault",
+    labelKey: "saveAsDefault",
+    step: 3,
+    group: "captionLook",
+    kw: "default domyslne zapisz save",
+  },
+  {
+    id: "youtubePrivate",
+    labelKey: "youtubePrivate",
+    step: 4,
+    kw: "youtube upload private wyslij prywatnie",
+  },
+  {
+    id: "tiktokManual",
+    labelKey: "tiktokManual",
+    step: 4,
+    kw: "tiktok upload manual wyslij recznie",
+  },
+  {
+    id: "openStudio",
+    labelKey: "openStudio",
+    step: 4,
+    kw: "youtube studio otworz",
+  },
+  {
+    id: "copyDescription",
+    labelKey: "copyDescription",
+    step: 4,
+    kw: "copy description kopiuj opis",
+  },
+  {
+    id: "markPublished",
+    labelKey: "markPublished",
+    step: 4,
+    kw: "mark published oznacz publikacja opublikowano",
+  },
+];
+// The switch that makes a group available: shown instead when the group is hidden.
+const GATES = {
+  titleStyle: "overlay",
+  titleLayout: "overlay",
+  captionLook: "speech",
+};
+// Label with the typed text marked.
+function Marked({ text, query }) {
+  const at = norm(text).indexOf(query);
+  if (at < 0 || norm(text).length !== text.length) return text;
+  const end = at + query.length;
   return (
-    <details
-      className={"more " + className}
-      onToggle={(e) => onOpen?.(e.currentTarget.open)}
-    >
-      <summary>
-        <SlidersHorizontal aria-hidden="true" />
-        <span>{t("moreOptions")}</span>
-        <ChevronDown className="chevron" aria-hidden="true" />
-      </summary>
-      <div className="more-body">{children}</div>
-    </details>
+    <>
+      {text.slice(0, at)}
+      <mark>{text.slice(at, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
+}
+// Search box above the steps: type a setting and jump straight to it.
+function OptionSearch({ entries, onPick, inputRef }) {
+  const t = useT();
+  const [text, setText] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [active, setActive] = useState(0);
+  const query = norm(text.trim());
+  // Label hits first, then keyword hits, then step or group name hits.
+  const rank = (e) =>
+    norm(e.label).includes(query)
+      ? 0
+      : norm(e.label + " " + e.kw).includes(query)
+        ? 1
+        : 2;
+  const matches = query
+    ? entries
+        .filter((e) => norm(e.search).includes(query))
+        .map((e, i) => [rank(e), i, e])
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        .map(([, , e]) => e)
+        .slice(0, 8)
+    : [];
+  const open = focused && !!query;
+  function pick(entry) {
+    setText("");
+    inputRef.current.blur();
+    onPick(entry);
+  }
+  function key(e) {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      setText("");
+      e.currentTarget.blur();
+    } else if (["ArrowDown", "ArrowUp"].includes(e.key) && matches.length) {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setActive((active + step + matches.length) % matches.length);
+    } else if (
+      e.key === "Enter" &&
+      matches[active] &&
+      !e.nativeEvent.isComposing
+    ) {
+      e.preventDefault();
+      pick(matches[active]);
+    }
+  }
+  return (
+    <div className="option-search">
+      <label className="option-search-box">
+        <Search aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="search"
+          role="combobox"
+          aria-label={t("optionSearchLabel")}
+          aria-expanded={open && matches.length > 0}
+          aria-controls={open && matches.length ? "option-results" : undefined}
+          aria-activedescendant={
+            open && matches[active] ? "option-" + matches[active].id : undefined
+          }
+          autoComplete="off"
+          placeholder={t("optionSearch")}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setActive(0);
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onKeyDown={key}
+        />
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+      {open && matches.length > 0 && (
+        <ul
+          id="option-results"
+          className="option-results"
+          role="listbox"
+          aria-label={t("optionSearchLabel")}
+        >
+          {matches.map((entry, i) => (
+            <li
+              key={entry.id}
+              id={"option-" + entry.id}
+              role="option"
+              aria-selected={i === active}
+              className={i === active ? "active" : ""}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pick(entry);
+              }}
+              onMouseEnter={() => setActive(i)}
+            >
+              <strong>
+                <Marked text={entry.label} query={query} />
+              </strong>
+              <small>{entry.crumb}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && !matches.length && (
+        <div className="option-results option-empty" role="status">
+          {t("noOptions", { query: text.trim() })}
+        </div>
+      )}
+    </div>
+  );
+}
+// "Customize": one row per group page of a step, with a live summary of its values.
+function GroupList({ items, onOpen }) {
+  const t = useT();
+  if (!items.length) return null;
+  return (
+    <div className="group-section">
+      <h3>{t("customize")}</h3>
+      <div className="group-list">
+        {items.map(({ id, icon: Icon, name, summary }) => (
+          <button
+            key={id}
+            className="group-row"
+            data-group={id}
+            onClick={() => onOpen(id)}
+          >
+            <span className="group-icon">
+              <Icon aria-hidden="true" />
+            </span>
+            <span className="group-text">
+              <strong>{name}</strong>
+              <small>{summary}</small>
+            </span>
+            <ChevronRight className="group-chevron" aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+// A group of settings that slides over the step: back button, scrolling body, pinned footer.
+function GroupPage({ crumb, title, footer, busy, onBack, children }) {
+  const t = useT();
+  const back = useRef();
+  useEffect(() => back.current.focus({ preventScroll: true }), []);
+  return (
+    <fieldset className="group-page" disabled={!!busy} aria-label={title}>
+      <div className="group-page-head">
+        <button ref={back} className="line-btn group-back" onClick={onBack}>
+          <ChevronLeft aria-hidden="true" />
+          {t("back")}
+        </button>
+        <div className="group-page-title">
+          <small>{crumb}</small>
+          <strong>{title}</strong>
+        </div>
+      </div>
+      <div className="step-body group-body">{children}</div>
+      {footer && <div className="group-page-foot">{footer}</div>}
+    </fieldset>
   );
 }
 // Save one element's position and look as the default for new clips.
-function DefaultRow({ hint, disabled, onSave }) {
+function DefaultRow({ hint, disabled, onSave, setting }) {
   const t = useT();
   return (
-    <div className="default-row">
-      <button className="link" disabled={disabled} onClick={onSave}>
+    <div className="default-row" data-setting={setting}>
+      <button
+        className="soft default-save"
+        disabled={disabled}
+        onClick={onSave}
+      >
         <Save />
         {t("saveAsDefault")}
       </button>
@@ -570,9 +1027,9 @@ function DefaultRow({ hint, disabled, onSave }) {
   );
 }
 // Segmented control: equal halves/thirds, one pressed.
-function Seg({ label, value, options, onChange }) {
+function Seg({ label, value, options, onChange, setting }) {
   return (
-    <div className="field">
+    <div className="field" data-setting={setting}>
       <span className="field-label">{label}</span>
       <div className="seg" role="group" aria-label={label}>
         {options.map(([v, name]) => (
@@ -675,6 +1132,8 @@ function App() {
   const progress = downloadPercent(downloads);
   const revision = useRef(0);
   const stale = useRef(false);
+  const searchInput = useRef();
+  const returnFocus = useRef("");
   async function chooseFolder() {
     if (dirty) {
       notify(t("saveBeforeFolder"), "info");
@@ -715,7 +1174,8 @@ function App() {
     [step, setStep] = useState(1),
     [historyOpen, setHistoryOpen] = useState(false),
     [wordsOpen, setWordsOpen] = useState(false),
-    [captionsOpen, setCaptionsOpen] = useState(false),
+    [group, setGroup] = useState(null),
+    [target, setTarget] = useState(null),
     [publishing, setPublishing] = useState(false);
   const [busy, setBusy] = useState(""),
     [toasts, setToasts] = useState([]),
@@ -909,12 +1369,15 @@ function App() {
             document
               .querySelector(`.step[data-step="${n}"] .step-head`)
               .click();
+          const groupRow = (name) =>
+            document.querySelector(`.group-row[data-group="${name}"]`);
           openStep(2);
+          await until(() => groupRow("titleStyle"), "title step");
+          groupRow("titleStyle").click();
           await until(
-            () => document.querySelector(".title-config"),
-            "title step",
+            () => document.querySelector(".group-page .designs"),
+            "title style page",
           );
-          document.querySelector(".title-config").open = true;
           await until(() => {
             const images = [...document.querySelectorAll(".designs img")];
             return (
@@ -928,9 +1391,24 @@ function App() {
             () => document.querySelector("img.title")?.src !== oldSrc,
             "change style",
           );
+          // back closes the page and returns to the row that opened it
+          document.querySelector(".group-back").click();
+          await until(
+            () => !document.querySelector(".group-page"),
+            "close style page",
+          );
+          await until(
+            () => document.activeElement === groupRow("titleStyle"),
+            "return focus",
+          );
+          groupRow("titleLayout").click();
+          await until(
+            () => document.querySelector(".group-page .seg"),
+            "title layout page",
+          );
 
           for (const input of document.querySelectorAll(
-            ".step-body input:not([type]),.step-body .dropdown > button,.step-body .seg,.search,.rail-tools .sort > button",
+            ".step-body input:not([type]),.step-body .dropdown > button,.step-body .seg,.search,.option-search-box,.group-page-foot button,.rail-tools .sort > button",
           )) {
             if (input.offsetHeight !== 38)
               throw Error("control height " + input.offsetHeight);
@@ -939,6 +1417,45 @@ function App() {
             if (sw.offsetWidth !== 36 || sw.offsetHeight !== 20)
               throw Error("switch size");
           }
+          // "/" focuses the search; Enter on a match opens its page and rings the setting
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "/", bubbles: true }),
+          );
+          const finder = document.querySelector(".option-search input");
+          await until(() => document.activeElement === finder, "focus search");
+          Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value",
+          ).set.call(finder, "zoom");
+          finder.dispatchEvent(new Event("input", { bubbles: true }));
+          await until(
+            () => document.querySelector(".option-results li"),
+            "search results",
+          );
+          finder.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+          );
+          await until(
+            () =>
+              document.querySelector('.step[data-step="1"].open') &&
+              document.querySelector(
+                '.group-page [data-setting="zoom"].setting-flash',
+              ),
+            "reveal zoom",
+          );
+          await until(
+            () =>
+              document.activeElement?.matches('[data-setting="zoom"] input'),
+            "focus zoom",
+          );
+          // Escape from the focused setting closes the page
+          document.activeElement.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+          );
+          await until(
+            () => !document.querySelector(".group-page"),
+            "escape closes page",
+          );
           openStep(3);
           await until(
             () => document.querySelector(".step-body .toggle input"),
@@ -983,22 +1500,26 @@ function App() {
             () => document.querySelector(".live-caption")?.naturalWidth,
             "live captions",
           );
-          await until(
-            () => document.querySelector(".captions summary"),
-            "caption controls",
-          );
-          document.querySelector(".captions summary").click();
-          await until(
-            () => document.querySelector(".captions img")?.naturalWidth,
-            "caption sample",
-          );
           document.querySelector(".modal-done").click();
           await until(
             () => !document.querySelector(".word-list"),
             "close words",
           );
+          await until(() => groupRow("captionLook"), "caption controls");
+          groupRow("captionLook").click();
+          await until(
+            () =>
+              document.querySelector(".group-page img.sample")?.naturalWidth,
+            "caption sample",
+          );
+          document.querySelector(".group-back").click();
+          await until(
+            () => !document.querySelector(".group-page"),
+            "close caption page",
+          );
           openStep(1);
           await until(() => document.querySelector(".trim-fields"), "cut step");
+          if (document.querySelector(".group-page")) throw Error("open page");
           openStep(3);
           await until(
             () => document.querySelector(".edit-captions"),
@@ -1463,10 +1984,27 @@ function App() {
         doomed ||
         historyOpen ||
         wordsOpen ||
-        publishing ||
-        e.target.matches("input,textarea,select,button")
+        publishing
       )
         return;
+      // "/" jumps to the settings search unless the user is typing somewhere
+      if (
+        e.key === "/" &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !e.target.closest("input,textarea,select,[contenteditable]")
+      ) {
+        e.preventDefault();
+        searchInput.current?.focus();
+        searchInput.current?.select();
+        return;
+      }
+      if (e.key === "Escape" && shownGroup && !e.defaultPrevented) {
+        closeGroup();
+        return;
+      }
+      if (e.target.matches("input,textarea,select,button")) return;
       if (e.code === "Space") {
         e.preventDefault();
         toggle();
@@ -1725,13 +2263,407 @@ function App() {
     ready ? t("mp4Exported") : t("mp4Format"),
   ];
   const titleY = style && style.x === 50 ? style.y : null;
+  const logoOptions = [
+    ["original", t(row?.unbranded ? "default" : "original")],
+    ["left", t("left")],
+    ["right", t("right")],
+    ["off", t("hide")],
+  ];
+  const framed = edit?.frame || row?.framing?.frame;
+  // The settings pages opened from a step's "Customize" list; a falsy entry is unavailable.
+  const groups = edit &&
+    row && {
+      frame: {
+        step: 1,
+        icon: Crop,
+        name: t("group.frame"),
+        summary: [
+          framed &&
+            t("screenWidth", { width: Math.round((framed.w / 1920) * 100) }),
+          t("zoom") + " " + t("percent", { value: Math.round(zoom * 100) }),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        body: (
+          <>
+            {row.framing && (
+              <FramePicker
+                row={row}
+                frame={edit.frame}
+                busy={busy}
+                notify={notify}
+                onApply={(frame) => action("reframe", { frame })}
+              />
+            )}
+            <label className="field" data-setting="zoom">
+              <span className="field-label">
+                {t("zoom")}
+                <small>{t("percent", { value: Math.round(zoom * 100) })}</small>
+              </span>
+              <Slider
+                min={cropLogo ? 1.15 : 1}
+                max="2"
+                step=".01"
+                value={zoom}
+                onChange={(e) => patch({ zoom: +e.target.value })}
+              />
+            </label>
+            <label className="field" data-setting="pan">
+              <span className="field-label">
+                {t("pan")}
+                <small>{t("percent", { value: edit.pan })}</small>
+              </span>
+              <Slider
+                disabled={zoom === 1}
+                min="0"
+                max="100"
+                value={edit.pan}
+                onChange={(e) => patch({ pan: +e.target.value })}
+              />
+            </label>
+          </>
+        ),
+      },
+      logo: {
+        step: 1,
+        icon: ImageIcon,
+        name: t("group.logo"),
+        summary: logoOptions.find(([value]) => value === edit.logo)?.[1] ?? "",
+        body: (
+          <>
+            <div className="field" data-setting="logoPosition">
+              <span className="field-label">{t("logoPosition")}</span>
+              <Dropdown
+                label={t("logoPosition")}
+                value={edit.logo}
+                onChange={(logo) =>
+                  patch({
+                    logo,
+                    logoPos:
+                      defaults.logo && ["left", "right"].includes(logo)
+                        ? logoCorner(logo)
+                        : null,
+                  })
+                }
+                options={logoOptions}
+              />
+            </div>
+            <p className="helper">
+              {row.unbranded
+                ? edit.logo !== "off" && t("moveLogo")
+                : cropLogo
+                  ? t("removeLogo") + (edit.logo !== "off" ? t("moveLogo") : "")
+                  : t("originalLogo")}
+            </p>
+            {positions.logo && logoMoved && (
+              <button
+                className="line-btn"
+                data-setting="resetLogo"
+                onClick={() => patch({ logoPos: null })}
+              >
+                <RotateCcw />
+                {t("resetLogo")}
+              </button>
+            )}
+          </>
+        ),
+        footer: (
+          <DefaultRow
+            setting="logoDefault"
+            hint={t("logoDefaultHint")}
+            disabled={!positions.logo || !settings.config}
+            onSave={() => savePosition("logo")}
+          />
+        ),
+      },
+      titleStyle: edit.overlay &&
+        style && {
+          step: 2,
+          icon: Palette,
+          name: t("group.titleStyle"),
+          summary:
+            (designs[style.design]?.name[lang] || t("brand")) +
+            (style.autoDesign ? " · " + t("aiShort") : ""),
+          body: (
+            <>
+              <div className="field" data-setting="titleStyle">
+                <span className="field-label">
+                  {t("titleStyle")}
+                  <small>
+                    {designs[style.design]?.name[lang] || t("brand")}
+                  </small>
+                </span>
+                <div className="designs" role="group" aria-label={t("styles")}>
+                  {Object.entries(designs).map(([key, { name }]) => (
+                    <button
+                      key={key}
+                      aria-pressed={key === style.design}
+                      onClick={() =>
+                        changeStyle({
+                          design: key,
+                          autoDesign: false,
+                          ...(key === "frogius"
+                            ? { color: "#5ad15e", autoColor: false }
+                            : {}),
+                        })
+                      }
+                    >
+                      <img src={"/designs/" + key + ".png"} alt="" />
+                      {name[lang] ?? name.en}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <hr />
+              <label className="toggle" data-setting="autoDesign">
+                {t("autoDesign")}
+                <input
+                  type="checkbox"
+                  checked={style.autoDesign}
+                  onChange={(e) =>
+                    changeStyle({ autoDesign: e.target.checked })
+                  }
+                />
+              </label>
+              <label className="toggle" data-setting="autoColor">
+                {t("autoColor")}
+                <input
+                  type="checkbox"
+                  checked={style.autoColor}
+                  onChange={(e) => changeStyle({ autoColor: e.target.checked })}
+                />
+              </label>
+              <label className="color-row" data-setting="accent">
+                {t("accent")}
+                <span>
+                  <small>{style.color}</small>
+                  <input
+                    type="color"
+                    value={style.color}
+                    onChange={(e) =>
+                      changeStyle({ color: e.target.value, autoColor: false })
+                    }
+                  />
+                </span>
+              </label>
+              <p className="helper">{t("manualHint")}</p>
+            </>
+          ),
+        },
+      titleLayout: edit.overlay &&
+        style && {
+          step: 2,
+          icon: LayoutTemplate,
+          name: t("group.titleLayout"),
+          summary: [
+            { 25: t("top"), 50: t("middle"), 60: t("bottom") }[titleY] ??
+              t("customPosition"),
+            t("pixels", { value: style.size }),
+            style.seconds
+              ? t("fromStart", { seconds: style.seconds })
+              : t("wholeClip"),
+          ].join(" · "),
+          body: (
+            <>
+              <LineSplit
+                title={edit.title}
+                split={style.split || 0}
+                change={(split) => changeStyle({ split })}
+              />
+              <Seg
+                setting="titlePosition"
+                label={t("position")}
+                value={titleY}
+                options={[
+                  [25, t("top")],
+                  [50, t("middle")],
+                  [60, t("bottom")],
+                ]}
+                onChange={(y) => changeStyle({ x: 50, y })}
+              />
+              <p className="helper">{t("dragTitle")}</p>
+              <label className="field" data-setting="titleSize">
+                <span className="field-label">
+                  {t("size")}
+                  <small>{t("pixels", { value: style.size })}</small>
+                </span>
+                {label?.fit && label.fit < style.size && (
+                  <em className="hint">{t("titleFit", { fit: label.fit })}</em>
+                )}
+                <Slider
+                  min={36}
+                  max={112}
+                  value={style.size}
+                  onChange={(e) => changeStyle({ size: +e.target.value })}
+                />
+              </label>
+              <Seg
+                setting="displayTime"
+                label={t("displayTime")}
+                value={style.seconds ? "first" : "whole"}
+                options={[
+                  ["first", t("firstSeconds")],
+                  ["whole", t("wholeClip")],
+                ]}
+                onChange={(v) =>
+                  changeStyle({ seconds: v === "whole" ? 0 : 5 })
+                }
+              />
+              {style.seconds > 0 && (
+                <Dropdown
+                  label={t("displayTime")}
+                  value={style.seconds}
+                  onChange={(seconds) => changeStyle({ seconds })}
+                  options={[1, 2, 3, 4, 5, 6, 8, 10, 15].map((seconds) => [
+                    seconds,
+                    t("fromStart", { seconds }),
+                  ])}
+                />
+              )}
+            </>
+          ),
+          footer: (
+            <DefaultRow
+              setting="titleDefault"
+              hint={t("titleDefaultHint")}
+              disabled={!positions.title || !settings.config}
+              onSave={() => savePosition("title")}
+            />
+          ),
+        },
+      captionLook: edit.subtitles &&
+        edit.captionStyle && {
+          step: 3,
+          icon: Type,
+          name: t("group.captionLook"),
+          summary:
+            t("font." + edit.captionStyle.font) +
+            " · " +
+            t("pixels", { value: edit.captionStyle.size }) +
+            (edit.captionStyle.upper ? " · " + t("uppercase") : ""),
+          body: (
+            <>
+              <CaptionStyle
+                style={edit.captionStyle}
+                patch={patch}
+                notify={notify}
+              />
+              <div className="field" data-setting="captionPosition">
+                <span className="field-label">{t("captionPosition")}</span>
+                <button
+                  className="line-btn"
+                  disabled={
+                    edit.captionY == null ||
+                    edit.captionY === defaults.captions?.y
+                  }
+                  onClick={() => patch({ captionY: null })}
+                >
+                  <RotateCcw />
+                  {t(defaults.captions ? "default" : "automatic")}
+                </button>
+              </div>
+              <p className="helper">{t("captionHint")}</p>
+            </>
+          ),
+          footer: (
+            <DefaultRow
+              setting="captionDefault"
+              hint={t("captionDefaultHint")}
+              disabled={!positions.captions || !settings.config}
+              onSave={() => savePosition("captions")}
+            />
+          ),
+        },
+    };
+  const stepGroups = {
+    1: ["frame", "logo"],
+    2: ["titleStyle", "titleLayout"],
+    3: ["captionLook"],
+  };
+  const groupItems = (n) =>
+    (stepGroups[n] ?? [])
+      .filter((name) => groups?.[name])
+      .map((name) => ({ id: name, ...groups[name] }));
+  const shownGroup = group && groups?.[group]?.step === step ? group : null;
+  const entries = OPTIONS.map((o) => {
+    const crumb = [stepNames[o.step - 1], o.group && t("group." + o.group)]
+      .filter(Boolean)
+      .join(" › ");
+    const name = t(o.labelKey);
+    return {
+      ...o,
+      label: name,
+      crumb,
+      search: name + " " + o.kw + " " + crumb,
+    };
+  });
+  // A group page closes with its step, its switch or its clip.
+  useEffect(() => {
+    if (group && !shownGroup) setGroup(null);
+  }, [group, shownGroup]);
+  useEffect(() => setGroup(null), [id]);
+  function openGroup(name) {
+    returnFocus.current = name;
+    // the title pages show the title on the first frame, as the preview would
+    if (groups[name].step === 2) {
+      setPreview(false);
+      player.current?.pause();
+      seek(from);
+    }
+    setGroup(name);
+  }
+  function closeGroup() {
+    setGroup(null);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(`.group-row[data-group="${returnFocus.current}"]`)
+        ?.focus(),
+    );
+  }
+  // Go to a searched setting; an unavailable group shows the switch that enables it instead.
+  function pickOption(option) {
+    const open = option.group && groups[option.group] ? option.group : null;
+    setStep(option.step);
+    if (open) openGroup(open);
+    else setGroup(null);
+    setTarget({
+      id: option.id,
+      fallback: open ? null : (GATES[option.group] ?? option.fallback),
+    });
+  }
+  // Reveal the target: scroll it into view in its own panel, ring it and focus its control.
+  useEffect(() => {
+    if (!target) return;
+    const frame = requestAnimationFrame(() => {
+      const find = (id) => document.querySelector(`[data-setting="${id}"]`);
+      const el = find(target.id) ?? find(target.fallback);
+      if (!el) return;
+      const box = el.closest(".group-body, fieldset.steps");
+      if (box) {
+        const outer = box.getBoundingClientRect();
+        const inner = el.getBoundingClientRect();
+        box.scrollTop +=
+          inner.top - outer.top - (outer.height - inner.height) / 2;
+      }
+      el.classList.remove("setting-flash");
+      void el.offsetWidth;
+      el.classList.add("setting-flash");
+      setTimeout(() => el.classList.remove("setting-flash"), 1600);
+      const control = el.matches("input,select,textarea,button")
+        ? el
+        : (el.querySelector("[aria-pressed=true]") ??
+          el.querySelector("input,select,textarea,button"));
+      control?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
   const bodies = edit &&
     row && [
       <>
         <p className="helper">{t("cutHint")}</p>
         <div className="trim-fields">
           {["start", "end"].map((key) => (
-            <div className="field" key={key}>
+            <div className="field" key={key} data-setting={key}>
               <span className="field-label">{t(key)}</span>
               <Seconds
                 label={t("inSeconds", { label: t(key) })}
@@ -1742,100 +2674,18 @@ function App() {
           ))}
           <small>{t("trimShortcuts")}</small>
         </div>
-        <div className="line duration">
-          <span>{t("trimmedDuration")}</span>
-          <b>{clock(edit.end - edit.start)}</b>
-        </div>
-        <More>
-          <h3>{t("framing")}</h3>
-          {row.framing && (
-            <FramePicker
-              row={row}
-              frame={edit.frame}
-              busy={busy}
-              notify={notify}
-              onApply={(frame) => action("reframe", { frame })}
-            />
-          )}
-          <label className="field">
-            <span className="field-label">
-              {t("zoom")}
-              <small>{t("percent", { value: Math.round(zoom * 100) })}</small>
-            </span>
-            <Slider
-              min={cropLogo ? 1.15 : 1}
-              max="2"
-              step=".01"
-              value={zoom}
-              onChange={(e) => patch({ zoom: +e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">
-              {t("pan")}
-              <small>{t("percent", { value: edit.pan })}</small>
-            </span>
-            <Slider
-              disabled={zoom === 1}
-              min="0"
-              max="100"
-              value={edit.pan}
-              onChange={(e) => patch({ pan: +e.target.value })}
-            />
-          </label>
-          <hr />
-          <h3>{t("logoLabel")}</h3>
-          <div className="field">
-            <span className="field-label">{t("logoPosition")}</span>
-            <Dropdown
-              label={t("logoPosition")}
-              value={edit.logo}
-              onChange={(logo) =>
-                patch({
-                  logo,
-                  logoPos:
-                    defaults.logo && ["left", "right"].includes(logo)
-                      ? logoCorner(logo)
-                      : null,
-                })
-              }
-              options={[
-                ["original", t(row.unbranded ? "default" : "original")],
-                ["left", t("left")],
-                ["right", t("right")],
-                ["off", t("hide")],
-              ]}
-            />
-          </div>
-          <p className="helper">
-            {row.unbranded
-              ? edit.logo !== "off" && t("moveLogo")
-              : cropLogo
-                ? t("removeLogo") + (edit.logo !== "off" ? t("moveLogo") : "")
-                : t("originalLogo")}
-          </p>
-          {positions.logo && logoMoved && (
-            <button
-              className="line-btn"
-              onClick={() => patch({ logoPos: null })}
-            >
-              <RotateCcw />
-              {t("resetLogo")}
-            </button>
-          )}
-          <DefaultRow
-            hint={t("logoDefaultHint")}
-            disabled={!positions.logo || !settings.config}
-            onSave={() => savePosition("logo")}
-          />
-        </More>
+        <GroupList items={groupItems(1)} onOpen={openGroup} />
       </>,
       <>
-        <button className="ai ai-wide" onClick={() => action("ai")}>
+        <button
+          className="ai ai-wide"
+          data-setting="generateAll"
+          onClick={() => action("ai")}
+        >
           <Sparkles />
           {t("generateAll")}
         </button>
-        <label className="field">
+        <label className="field" data-setting="title">
           <span className="field-label">
             {t("title")}
             <small>
@@ -1854,7 +2704,7 @@ function App() {
             }
           />
         </label>
-        <label className="field">
+        <label className="field" data-setting="description">
           <span className="field-label">{t("description")}</span>
           <textarea
             maxLength={4000}
@@ -1863,7 +2713,7 @@ function App() {
             onChange={(e) => patch({ description: e.target.value })}
           />
         </label>
-        <label className="toggle">
+        <label className="toggle" data-setting="overlay">
           {t("overlay")}
           <input
             type="checkbox"
@@ -1874,135 +2724,10 @@ function App() {
             }}
           />
         </label>
-        {edit.overlay && style && (
-          <More
-            className="title-config"
-            onOpen={(open) => {
-              if (!open) return;
-              setPreview(false);
-              player.current?.pause();
-              seek(from);
-            }}
-          >
-            <div className="field">
-              <span className="field-label">
-                {t("titleStyle")}
-                <small>{designs[style.design]?.name[lang] || t("brand")}</small>
-              </span>
-              <div className="designs" role="group" aria-label={t("styles")}>
-                {Object.entries(designs).map(([key, { name }]) => (
-                  <button
-                    key={key}
-                    aria-pressed={key === style.design}
-                    onClick={() =>
-                      changeStyle({
-                        design: key,
-                        autoDesign: false,
-                        ...(key === "frogius"
-                          ? { color: "#5ad15e", autoColor: false }
-                          : {}),
-                      })
-                    }
-                  >
-                    <img src={"/designs/" + key + ".png"} alt="" />
-                    {name[lang] ?? name.en}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <hr />
-            <label className="toggle">
-              {t("autoDesign")}
-              <input
-                type="checkbox"
-                checked={style.autoDesign}
-                onChange={(e) => changeStyle({ autoDesign: e.target.checked })}
-              />
-            </label>
-            <label className="toggle">
-              {t("autoColor")}
-              <input
-                type="checkbox"
-                checked={style.autoColor}
-                onChange={(e) => changeStyle({ autoColor: e.target.checked })}
-              />
-            </label>
-            <label className="color-row">
-              {t("accent")}
-              <span>
-                <small>{style.color}</small>
-                <input
-                  type="color"
-                  value={style.color}
-                  onChange={(e) =>
-                    changeStyle({ color: e.target.value, autoColor: false })
-                  }
-                />
-              </span>
-            </label>
-            <p className="helper">{t("manualHint")}</p>
-            <hr />
-            <LineSplit
-              title={edit.title}
-              split={style.split || 0}
-              change={(split) => changeStyle({ split })}
-            />
-            <Seg
-              label={t("position")}
-              value={titleY}
-              options={[
-                [25, t("top")],
-                [50, t("middle")],
-                [60, t("bottom")],
-              ]}
-              onChange={(y) => changeStyle({ x: 50, y })}
-            />
-            <p className="helper">{t("dragTitle")}</p>
-            <label className="field">
-              <span className="field-label">
-                {t("size")}
-                <small>{t("pixels", { value: style.size })}</small>
-              </span>
-              {label?.fit && label.fit < style.size && (
-                <em className="hint">{t("titleFit", { fit: label.fit })}</em>
-              )}
-              <Slider
-                min={36}
-                max={112}
-                value={style.size}
-                onChange={(e) => changeStyle({ size: +e.target.value })}
-              />
-            </label>
-            <Seg
-              label={t("displayTime")}
-              value={style.seconds ? "first" : "whole"}
-              options={[
-                ["first", t("firstSeconds")],
-                ["whole", t("wholeClip")],
-              ]}
-              onChange={(v) => changeStyle({ seconds: v === "whole" ? 0 : 5 })}
-            />
-            {style.seconds > 0 && (
-              <Dropdown
-                label={t("displayTime")}
-                value={style.seconds}
-                onChange={(seconds) => changeStyle({ seconds })}
-                options={[1, 2, 3, 4, 5, 6, 8, 10, 15].map((seconds) => [
-                  seconds,
-                  t("fromStart", { seconds }),
-                ])}
-              />
-            )}
-            <DefaultRow
-              hint={t("titleDefaultHint")}
-              disabled={!positions.title || !settings.config}
-              onSave={() => savePosition("title")}
-            />
-          </More>
-        )}
+        <GroupList items={groupItems(2)} onOpen={openGroup} />
       </>,
       <>
-        <label className="toggle">
+        <label className="toggle" data-setting="speech">
           <span>
             <Captions />
             {t("speech")}
@@ -2038,7 +2763,7 @@ function App() {
                 </button>
               </div>
             )}
-            <div className="field">
+            <div className="field" data-setting="effect">
               <span className="field-label">{t("effect")}</span>
               <Dropdown
                 label={t("effect")}
@@ -2049,7 +2774,11 @@ function App() {
                 options={effects}
               />
             </div>
-            <button className="line-btn edit-captions" onClick={openWords}>
+            <button
+              className="line-btn edit-captions"
+              data-setting="editWords"
+              onClick={openWords}
+            >
               <Captions />
               {t("editWords")}
             </button>
@@ -2059,34 +2788,7 @@ function App() {
             {enabled && words?.length > 0 && !track && (
               <small role="status">{t("preparingCaptions")}</small>
             )}
-            <More className="captions" onOpen={setCaptionsOpen}>
-              <CaptionStyle
-                style={edit.captionStyle}
-                patch={patch}
-                notify={notify}
-                open={captionsOpen}
-              />
-              <div className="line caption-position">
-                <span>{t("captionPosition")}</span>
-                <button
-                  className="link"
-                  disabled={
-                    edit.captionY == null ||
-                    edit.captionY === defaults.captions?.y
-                  }
-                  onClick={() => patch({ captionY: null })}
-                >
-                  <RotateCcw />
-                  {t(defaults.captions ? "default" : "automatic")}
-                </button>
-              </div>
-              <p className="helper">{t("captionHint")}</p>
-              <DefaultRow
-                hint={t("captionDefaultHint")}
-                disabled={!positions.captions || !settings.config}
-                onSave={() => savePosition("captions")}
-              />
-            </More>
+            <GroupList items={groupItems(3)} onOpen={openGroup} />
           </>
         )}
       </>,
@@ -2103,6 +2805,7 @@ function App() {
           <div className="pair">
             <button
               className="soft"
+              data-setting="youtubePrivate"
               disabled={!ready || !edit.title.trim()}
               onClick={() => action("upload")}
             >
@@ -2111,6 +2814,7 @@ function App() {
             </button>
             <button
               className="soft"
+              data-setting="tiktokManual"
               disabled={!ready}
               onClick={() => action("TikTok")}
             >
@@ -2133,18 +2837,24 @@ function App() {
           <div className="pair">
             <button
               className="line-btn"
+              data-setting="openStudio"
               disabled={!ready}
               onClick={() => action("YouTube")}
             >
               <ExternalLink />
               {t("openStudio")}
             </button>
-            <button className="line-btn" onClick={() => action("copy")}>
+            <button
+              className="line-btn"
+              data-setting="copyDescription"
+              onClick={() => action("copy")}
+            >
               <Copy />
               {t("copyDescription")}
             </button>
             <button
               className="line-btn"
+              data-setting="markPublished"
               disabled={!ready}
               onClick={() => setPublishing(true)}
             >
@@ -2650,79 +3360,105 @@ function App() {
               )}
             </section>
             <article>
-              <fieldset className="steps" disabled={!!busy}>
-                <div
-                  className="step-progress"
-                  aria-label={t("stepOf", { step, name: stepNames[step - 1] })}
+              <OptionSearch
+                entries={entries}
+                onPick={pickOption}
+                inputRef={searchInput}
+              />
+              <div className="panel-stack">
+                <fieldset
+                  className="steps"
+                  disabled={!!busy}
+                  inert={!!shownGroup}
                 >
-                  <div className="bars">
-                    {stepNames.map((name, i) => (
-                      <i
-                        key={name}
-                        className={
-                          i + 1 < step ? "done" : i + 1 === step ? "on" : ""
-                        }
-                      />
-                    ))}
+                  <div
+                    className="step-progress"
+                    aria-label={t("stepOf", {
+                      step,
+                      name: stepNames[step - 1],
+                    })}
+                  >
+                    <div className="bars">
+                      {stepNames.map((name, i) => (
+                        <i
+                          key={name}
+                          className={
+                            i + 1 < step ? "done" : i + 1 === step ? "on" : ""
+                          }
+                        />
+                      ))}
+                    </div>
+                    <small>
+                      {t("stepOf", { step, name: stepNames[step - 1] })}
+                    </small>
                   </div>
-                  <small>
-                    {t("stepOf", { step, name: stepNames[step - 1] })}
-                  </small>
-                </div>
-                {stepNames.map((name, i) => (
-                  <section
-                    key={name}
-                    data-step={i + 1}
-                    className={
-                      "step " +
-                      (step === i + 1 ? "open" : step > i + 1 ? "done" : "")
-                    }
-                  >
-                    <button
-                      className="step-head"
-                      aria-expanded={step === i + 1}
-                      onClick={() => setStep(i + 1)}
+                  {stepNames.map((name, i) => (
+                    <section
+                      key={name}
+                      data-step={i + 1}
+                      className={
+                        "step " +
+                        (step === i + 1 ? "open" : step > i + 1 ? "done" : "")
+                      }
                     >
-                      <span className="step-no">
-                        {step > i + 1 ? <Check /> : i + 1}
+                      <button
+                        className="step-head"
+                        aria-expanded={step === i + 1}
+                        onClick={() => setStep(i + 1)}
+                      >
+                        <span className="step-no">
+                          {step > i + 1 ? <Check /> : i + 1}
+                        </span>
+                        <span className="step-name">
+                          <strong>{name}</strong>
+                          {step !== i + 1 && <small>{summaries[i]}</small>}
+                        </span>
+                        <ChevronDown className="chevron" aria-hidden="true" />
+                      </button>
+                      {step === i + 1 && (
+                        <div className="step-body">{bodies[i]}</div>
+                      )}
+                    </section>
+                  ))}
+                </fieldset>
+                <div className="step-actions" inert={!!shownGroup}>
+                  {step < 4 ? (
+                    <button
+                      className="primary next"
+                      onClick={() => setStep(step + 1)}
+                    >
+                      <span className="next-text">
+                        <small>{t("stepCount", { step: step + 1 })}</small>
+                        <span>
+                          <em>{t("next")}</em> {stepNames[step]}
+                        </span>
                       </span>
-                      <span className="step-name">
-                        <strong>{name}</strong>
-                        {step !== i + 1 && <small>{summaries[i]}</small>}
+                      <span className="next-arrow">
+                        <ArrowRight />
                       </span>
-                      <ChevronDown className="chevron" aria-hidden="true" />
                     </button>
-                    {step === i + 1 && (
-                      <div className="step-body">{bodies[i]}</div>
-                    )}
-                  </section>
-                ))}
-              </fieldset>
-              <div className="step-actions">
-                {step < 4 ? (
-                  <button
-                    className="primary next"
-                    onClick={() => setStep(step + 1)}
+                  ) : (
+                    <button
+                      className="primary export"
+                      disabled={!!busy}
+                      onClick={() => action("export")}
+                    >
+                      <Download />
+                      {t("exportMp4")}
+                    </button>
+                  )}
+                </div>
+                {shownGroup && (
+                  <GroupPage
+                    key={shownGroup}
+                    crumb={stepNames[step - 1]}
+                    title={groups[shownGroup].name}
+                    footer={groups[shownGroup].footer}
+                    busy={busy}
+                    onBack={closeGroup}
                   >
-                    <span className="next-text">
-                      <small>{t("stepCount", { step: step + 1 })}</small>
-                      <span>
-                        <em>{t("next")}</em> {stepNames[step]}
-                      </span>
-                    </span>
-                    <span className="next-arrow">
-                      <ArrowRight />
-                    </span>
-                  </button>
-                ) : (
-                  <button
-                    className="primary export"
-                    disabled={!!busy}
-                    onClick={() => action("export")}
-                  >
-                    <Download />
-                    {t("exportMp4")}
-                  </button>
+                    {groups[shownGroup].body}
+                  </GroupPage>
                 )}
               </div>
             </article>
