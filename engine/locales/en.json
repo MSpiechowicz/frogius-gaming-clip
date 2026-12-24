@@ -68,6 +68,8 @@
   "youtube_title": "Frogius Gaming Clip · YouTube",
   "upload_rejected": "YouTube rejected the video (HTTP {code})",
   "legacy_http": "YouTube (HTTP {code}) · check your account in OpenDeck",
+  "token_expired": "YouTube sign-in expired or was revoked. Reconnect YouTube in Settings.",
+  "legacy_expired": "The OpenDeck YouTube sign-in expired or was revoked. Connect YouTube in Settings or reconnect it in OpenDeck.",
   "youtube_http": "YouTube (HTTP {code}) · check your account in Settings",
   "cover_http": "no thumbnail (HTTP {code})",
   "speech_unavailable": "Speech unavailable.",

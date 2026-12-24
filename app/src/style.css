@@ -1744,6 +1744,8 @@ aside {
   background: var(--green);
   cursor: ew-resize;
   touch-action: none;
+  /* above the playhead, which follows a dragged grip */
+  z-index: 2;
 }
 .filmstrip .grip::after {
   content: "";
@@ -1777,6 +1779,7 @@ aside {
   border-radius: 2px;
   box-shadow: 0 0 6px #000a;
   pointer-events: none;
+  z-index: 1;
 }
 .ruler {
   position: relative;

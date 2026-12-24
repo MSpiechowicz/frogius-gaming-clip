@@ -68,6 +68,8 @@
   "youtube_title": "Frogius Gaming Clip · YouTube",
   "upload_rejected": "YouTube odrzucił film (HTTP {code})",
   "legacy_http": "YouTube (HTTP {code}) · sprawdź połączenie konta w OpenDeck",
+  "token_expired": "Logowanie do YouTube wygasło lub zostało cofnięte. Połącz YouTube ponownie w ustawieniach.",
+  "legacy_expired": "Logowanie YouTube z OpenDeck wygasło lub zostało cofnięte. Połącz YouTube w ustawieniach albo ponownie w OpenDeck.",
   "youtube_http": "YouTube (HTTP {code}) · sprawdź połączenie konta w ustawieniach",
   "cover_http": "bez miniatury (HTTP {code})",
   "speech_unavailable": "Rozpoznawanie mowy niedostępne.",

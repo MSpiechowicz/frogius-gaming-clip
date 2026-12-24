@@ -167,7 +167,13 @@ def upload(file, edit):
     if not source:
         raise ValueError(t("connect_first"))
     try:
-        refreshed = _exchange(client, grant_type="refresh_token", refresh_token=token["refresh_token"])
+        try:
+            refreshed = _exchange(client, grant_type="refresh_token", refresh_token=token["refresh_token"])
+        except error.HTTPError as exc:
+            # Google answers 400 invalid_grant once a refresh token expires or is revoked.
+            if exc.code == 400 and b"invalid_grant" in exc.read():
+                raise ValueError(t("legacy_expired" if source == "opendeck" else "token_expired")) from None
+            raise
         auth = {"Authorization": "Bearer " + refreshed["access_token"]}
         name = _channel(auth)
         confirm = t("upload_confirm", title=html.escape(title), name=html.escape(name))
