@@ -27,6 +27,7 @@ import {
   Send,
   Film,
   Check,
+  CheckCheck,
   Copy,
   ExternalLink,
   CloudUpload,
@@ -47,6 +48,7 @@ import {
   CornerDownLeft,
   ArrowRight,
   Undo2,
+  Music2,
   Upload,
   Youtube,
 } from "lucide-react";
@@ -2884,10 +2886,10 @@ function App() {
               });
             }}
           >
-            <Check />
+            <CheckCheck />
             {t("publishedAll")}
           </button>
-          <div className="pair">
+          <div className="pair publish-channels">
             {CHANNEL_NAMES.map((channel) => (
               <button
                 key={channel}
@@ -2895,14 +2897,22 @@ function App() {
                   "line-btn" + (row?.published?.[channel] ? " on" : "")
                 }
                 aria-pressed={!!row?.published?.[channel]}
+                title={t("publishedOn", { channel })}
+                aria-label={t("publishedOn", { channel })}
                 onClick={() =>
                   action("published", {
                     channels: { [channel]: !row?.published?.[channel] },
                   })
                 }
               >
-                {channel === "YouTube" ? <Youtube /> : <Upload />}
-                {t("publishedOn", { channel })}
+                {row?.published?.[channel] ? (
+                  <Check />
+                ) : channel === "YouTube" ? (
+                  <Youtube />
+                ) : (
+                  <Music2 />
+                )}
+                {channel}
               </button>
             ))}
           </div>
@@ -3420,6 +3430,7 @@ function App() {
                     className="step-progress"
                     aria-label={t("stepOf", {
                       step,
+                      total: stepNames.length,
                       name: stepNames[step - 1],
                     })}
                   >
@@ -3434,7 +3445,11 @@ function App() {
                       ))}
                     </div>
                     <small>
-                      {t("stepOf", { step, name: stepNames[step - 1] })}
+                      {t("stepOf", {
+                        step,
+                        total: stepNames.length,
+                        name: stepNames[step - 1],
+                      })}
                     </small>
                   </div>
                   {stepNames.map((name, i) => (
@@ -3466,33 +3481,41 @@ function App() {
                     </section>
                   ))}
                 </fieldset>
-                <div className="step-actions" inert={!!shownGroup}>
-                  {step === 5 ? null : step < 4 || ready ? (
-                    <button
-                      className="primary next"
-                      onClick={() => setStep(step + 1)}
-                    >
-                      <span className="next-text">
-                        <small>{t("stepCount", { step: step + 1 })}</small>
-                        <span>
-                          <em>{t("next")}</em> {stepNames[step]}
+                {/* The last step has no next action, so no bar (and no line above it). */}
+                {step < 5 && (
+                  <div className="step-actions" inert={!!shownGroup}>
+                    {step < 4 || ready ? (
+                      <button
+                        className="primary next"
+                        onClick={() => setStep(step + 1)}
+                      >
+                        <span className="next-text">
+                          <small>
+                            {t("stepCount", {
+                              step: step + 1,
+                              total: stepNames.length,
+                            })}
+                          </small>
+                          <span>
+                            <em>{t("next")}</em> {stepNames[step]}
+                          </span>
                         </span>
-                      </span>
-                      <span className="next-arrow">
-                        <ArrowRight />
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      className="primary export"
-                      disabled={!!busy}
-                      onClick={() => action("export")}
-                    >
-                      <Download />
-                      {t("exportMp4")}
-                    </button>
-                  )}
-                </div>
+                        <span className="next-arrow">
+                          <ArrowRight />
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        className="primary export"
+                        disabled={!!busy}
+                        onClick={() => action("export")}
+                      >
+                        <Download />
+                        {t("exportMp4")}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {shownGroup && (
                   <GroupPage
                     key={shownGroup}

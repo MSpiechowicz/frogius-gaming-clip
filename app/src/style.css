@@ -1823,7 +1823,9 @@ fieldset.steps {
 }
 .step-progress .bars {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* one bar per step */
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: 6px;
 }
 .step-progress .bars i {
@@ -1850,6 +1852,10 @@ fieldset.steps {
 .step {
   border-bottom: 1px solid var(--line);
   padding: 7px 0;
+}
+/* the last step ends the list: no line under it */
+.step:last-of-type {
+  border-bottom: 0;
 }
 .step-head {
   width: calc(100% - 16px);
