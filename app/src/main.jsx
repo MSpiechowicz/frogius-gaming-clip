@@ -826,11 +826,13 @@ const OPTIONS = [
   {
     id: "markPublished",
     labelKey: "markPublished",
-    step: 4,
+    step: 5,
     kw: "mark published oznacz publikacja opublikowano",
   },
 ];
 // The switch that makes a group available: shown instead when the group is hidden.
+// Channels a clip can be marked as published on (CHANNELS in studio.py).
+const CHANNEL_NAMES = ["YouTube", "TikTok"];
 const GATES = {
   titleStyle: "overlay",
   titleLayout: "overlay",
@@ -1175,8 +1177,7 @@ function App() {
     [historyOpen, setHistoryOpen] = useState(false),
     [wordsOpen, setWordsOpen] = useState(false),
     [group, setGroup] = useState(null),
-    [target, setTarget] = useState(null),
-    [publishing, setPublishing] = useState(false);
+    [target, setTarget] = useState(null);
   const [busy, setBusy] = useState(""),
     [toasts, setToasts] = useState([]),
     [query, setQuery] = useState(""),
@@ -1983,8 +1984,7 @@ function App() {
         settings.section ||
         doomed ||
         historyOpen ||
-        wordsOpen ||
-        publishing
+        wordsOpen
       )
         return;
       // "/" jumps to the settings search unless the user is typing somewhere
@@ -2121,9 +2121,14 @@ function App() {
   const recordings = {};
   for (const r of list)
     recordings[folderOf(r)] = (recordings[folderOf(r)] || 0) + 1;
+  const hidePublished = settings.config?.hidePublished ?? true;
   const filtered = list
-    .filter((r) =>
-      (r.name + " " + r.edit.title).toLowerCase().includes(query.toLowerCase()),
+    .filter(
+      (r) =>
+        !(hidePublished && Object.values(r.published || {}).some(Boolean)) &&
+        (r.name + " " + r.edit.title)
+          .toLowerCase()
+          .includes(query.toLowerCase()),
     )
     .sort(sorts[sort]);
   // logo group added by the editor, in 1080×1920 px (mirrors LOGO_W/H in studio.py)
@@ -2243,7 +2248,9 @@ function App() {
     t("step.title"),
     t("step.captions"),
     t("step.publish"),
+    t("step.published"),
   ];
+  const publishedOn = CHANNEL_NAMES.filter((c) => row?.published?.[c]);
   const effects = Object.entries({
     words: t("effect.words"),
     plain: t("effect.plain"),
@@ -2261,6 +2268,9 @@ function App() {
         (effects.find(([k]) => k === edit.captionStyle?.effect)?.[1] ?? "")
       : t("off"),
     ready ? t("mp4Exported") : t("mp4Format"),
+    publishedOn.length
+      ? t("published") + " · " + publishedOn.join(", ")
+      : t("notPublished"),
   ];
   const titleY = style && style.x === 50 ? style.y : null;
   const logoOptions = [
@@ -2852,16 +2862,51 @@ function App() {
               <Copy />
               {t("copyDescription")}
             </button>
-            <button
-              className="line-btn"
-              data-setting="markPublished"
-              disabled={!ready}
-              onClick={() => setPublishing(true)}
-            >
-              <Check />
-              {t("markPublished")}
-            </button>
           </div>
+        </section>
+      </div>,
+      <div className="publish published-step">
+        <section>
+          <h3>{t("markPublished")}</h3>
+          <button
+            className={
+              "line-btn" +
+              (publishedOn.length === CHANNEL_NAMES.length ? " on" : "")
+            }
+            data-setting="markPublished"
+            aria-pressed={publishedOn.length === CHANNEL_NAMES.length}
+            onClick={() => {
+              const all = publishedOn.length !== CHANNEL_NAMES.length;
+              action("published", {
+                channels: Object.fromEntries(
+                  CHANNEL_NAMES.map((c) => [c, all]),
+                ),
+              });
+            }}
+          >
+            <Check />
+            {t("publishedAll")}
+          </button>
+          <div className="pair">
+            {CHANNEL_NAMES.map((channel) => (
+              <button
+                key={channel}
+                className={
+                  "line-btn" + (row?.published?.[channel] ? " on" : "")
+                }
+                aria-pressed={!!row?.published?.[channel]}
+                onClick={() =>
+                  action("published", {
+                    channels: { [channel]: !row?.published?.[channel] },
+                  })
+                }
+              >
+                {channel === "YouTube" ? <Youtube /> : <Upload />}
+                {t("publishedOn", { channel })}
+              </button>
+            ))}
+          </div>
+          <p className="helper">{t("publishedHint")}</p>
         </section>
       </div>,
     ];
@@ -3422,7 +3467,7 @@ function App() {
                   ))}
                 </fieldset>
                 <div className="step-actions" inert={!!shownGroup}>
-                  {step < 4 ? (
+                  {step === 5 ? null : step < 4 || ready ? (
                     <button
                       className="primary next"
                       onClick={() => setStep(step + 1)}
@@ -3482,28 +3527,6 @@ function App() {
             ))}
           </>
         )}
-      </Modal>
-      <Modal
-        open={publishing && ready}
-        title={t("markPublished")}
-        onClose={() => setPublishing(false)}
-      >
-        <p>{t("markWhere")}</p>
-        <div className="pair">
-          {["YouTube", "TikTok"].map((channel) => (
-            <button
-              key={channel}
-              className="line-btn"
-              onClick={() => {
-                setPublishing(false);
-                action("marked", { channel });
-              }}
-            >
-              <Check />
-              {t(channel)}
-            </button>
-          ))}
-        </div>
       </Modal>
       <Modal
         open={wordsOpen && !!edit?.subtitles && !final}

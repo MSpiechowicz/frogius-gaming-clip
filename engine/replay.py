@@ -55,24 +55,39 @@ def camera_height(frame):
     return 1920 - 2 * round(1080 * 1080 / frame["w"] / 2)
 
 
-def split_graph(side, frame=None):
+def split_graph(side, frame=None, camera_input=None):
     # The overlay frame has a name tag and rounded borders. Inset the camera
     # and shift the gameplay crop away from the lower camera corner.
+    # camera_input: the input label of the full-resolution camera file (camera.py),
+    # cropped to the same view; without it the overlay is cut from the scene.
     if side == "wide":
         camera = "crop=iw/2:ih:iw/2:0,scale=1080:608"
         game = "crop=iw/2:ih:0:0,scale=2332:1312,crop=1080:1312"
     else:
         x = 88 if side == "left" else 1384
         frame = frame or TIGHT_FRAME[side]
+        # The full camera is the overlay scaled by 4, from the overlay's corner (x-16, 738).
+        k, ox, oy = (4, x - 16, 738) if camera_input else (1, 0, 0)
+        prefix = "scale=1920:1080," if camera_input else ""
         if frame["w"] == 888:
-            camera = f"crop=448:252:{x}:742,scale=1080:608"
+            camera = f"{prefix}crop={448 * k}:{252 * k}:{(x - ox) * k}:{(742 - oy) * k},scale=1080:608"
             game = f"crop=888:1080:{frame['x']}:0,scale=1080:1312"
         else:
             # Crop the camera's sides so the taller camera keeps its proportions.
             height = camera_height(frame)
             width = 2 * round(252 * 1080 / height / 2)
-            camera = f"crop={width}:252:{x + (448 - width) // 2}:742,scale=1080:{height}"
+            left = x + (448 - width) // 2
+            camera = (
+                f"{prefix}crop={width * k}:{252 * k}:{(left - ox) * k}:{(742 - oy) * k},"
+                f"scale=1080:{height}"
+            )
             game = f"crop={frame['w']}:1080:{frame['x']}:0,scale=1080:{1920 - height}"
+    if camera_input:
+        return (
+            f"[0:v]fps=30,{game},setsar=1[game];"
+            f"[{camera_input}]fps=30,{camera},setsar=1[cam];"
+            "[cam][game]vstack=inputs=2[portrait];"
+        )
     return (
         "[0:v]fps=30,split[a][b];"
         f"[a]{game},setsar=1[game];[b]{camera},setsar=1[cam];"

@@ -164,6 +164,11 @@ def framing(p, cache):
                     side=side,
                     frame=data.get("frame") or replay.TIGHT_FRAME[side],
                 )
+                cam = data.get("camera") or {}
+                offsets = cam.get("offsets") or []
+                index = int(match[1]) - 1
+                if index < len(offsets) and offsets[index] is not None:
+                    info["camera"] = [cam["path"], offsets[index]]
         write(meta, info)
     return info if info and Path(info["source"]).is_file() else None
 
@@ -194,6 +199,11 @@ def framed(p, cache, frame):
                 side=info["side"],
                 frame=frame,
                 titled=False,
+                camera=(
+                    tuple(info["camera"])
+                    if info.get("camera") and Path(info["camera"][0]).is_file()
+                    else None
+                ),
             )
             temp.rename(dest)
     return dest
@@ -268,6 +278,7 @@ def record(key, p):
         initial=initial,
         edit=saved.get("edit", initial),
         history=saved.get("history", []),
+        published={c: bool(saved.get("published", {}).get(c)) for c in CHANNELS},
         export=saved.get("export", ""),
         rendered=saved.get("rendered"),
         framing=(
@@ -861,8 +872,21 @@ def dispatch(q):
             for dest in (file.parent, CHANNELS[op]):
                 sp.Popen(["xdg-open", dest], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
             event = t("opened", channel=op)
-    elif op == "marked":
-        event = t("marked", channel={"YouTube": "YouTube", "TikTok": "TikTok"}[q["channel"]])
+    elif op == "published":
+        # Where the clip was published, set by hand; the library hides published clips.
+        wanted = q.get("channels")
+        if not isinstance(wanted, dict) or not wanted or not all(
+            c in CHANNELS and type(v) is bool for c, v in wanted.items()
+        ):
+            raise ValueError(t("unknown_action"))
+        for channel, on in wanted.items():
+            if on != row["published"][channel]:
+                row["published"][channel] = on
+                event = t("marked" if on else "unmarked", channel=channel)
+                row["history"].insert(
+                    0, dict(label=event, date=datetime.now().strftime("%d.%m.%Y %H:%M"))
+                )
+        event = None
     elif op != "save":
         raise ValueError(t("unknown_action"))
     if event:
@@ -871,7 +895,7 @@ def dispatch(q):
         )
     write(
         cache / "state.json",
-        {k: row[k] for k in ("edit", "export", "rendered", "history")},
+        {k: row[k] for k in ("edit", "export", "rendered", "history", "published")},
     )
     return row
 

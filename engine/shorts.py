@@ -11,6 +11,7 @@ import sys
 import time
 import tempfile
 
+import camera as cameras
 import config
 from i18n import t
 import library
@@ -109,7 +110,10 @@ def render(
     side=None,
     frame=None,
     titled=True,
+    camera=None,
 ):
+    # camera: (file, offset) of the full-resolution camera (camera.py), or None.
+    camera = camera if portrait and side in ("left", "right") else None
     if wide:
         layout = (
             "[0:v]fps=30,split[a][b];[a]crop=iw/2:ih:0:0,scale=1080:608[game];"
@@ -126,7 +130,7 @@ def render(
         )
     graph = layout + "[canvas]setsar=1[portrait];"
     if portrait and (wide or side):
-        graph = replay.split_graph("wide" if wide else side, frame)
+        graph = replay.split_graph("wide" if wide else side, frame, camera and "3:v")
     elif portrait:
         # Camera is slightly right of centre in the 1920x1080 scene.
         anchor = 0.56 if talking else 0.5
@@ -158,6 +162,8 @@ def render(
             f"[portrait][avatar]overlay=205:{y}[frog];[frog][logo]overlay=440:{y + 4}[v]"
         )
     extra = []
+    if camera:
+        extra = ["-ss", f"{start + camera[1]:.3f}", "-i", str(camera[0])]
     if portrait and titled:
         title = dest.with_suffix(".png")
         try:
@@ -178,7 +184,7 @@ def render(
             print(t("clean_clip"), error, file=sys.stderr)
         else:
             style = title_overlay.style_for({"titleStyle": title_overlay.preset_for(title)})
-            extra = ["-i", str(title)]
+            extra += ["-i", str(title)]
             graph = graph.removesuffix("[v]") + "[ready];"
             base = "ready"
             if not render_clean:
@@ -186,7 +192,7 @@ def render(
                 graph += "[ready]split[original][titlebase];"
                 base = "titlebase"
             gate = f":enable='lt(t,{style['seconds']})'" if style["seconds"] else ""
-            graph += f"[{base}][3:v]overlay=(W-w)*{style['x'] / 100}:(H-h)*{style['y'] / 100}{gate}[v]"
+            graph += f"[{base}][{4 if camera else 3}:v]overlay=(W-w)*{style['x'] / 100}:(H-h)*{style['y'] / 100}{gate}[v]"
     audio = "0:a:0"
     if wide and tracks == 2:
         graph += ";[0:a:0][0:a:1]amix=inputs=2:duration=longest[mix]"
@@ -297,6 +303,13 @@ def generate(path, output):
     cuts = [(0, duration)] if whole else highlights(path, duration, side)
     if portrait and not cuts:
         cuts = [(0, min(60, float(info["format"]["duration"])))]
+    cam = None
+    if portrait and side in ("left", "right") and not wide:
+        try:
+            cam = cameras.match(path, duration, side, cuts, writing)
+        except cameras.Pending:
+            # The camera file is still being written; the next scan tries again.
+            return
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:
         for i, (start, length) in enumerate(cuts, 1):
@@ -311,6 +324,11 @@ def generate(path, output):
                 talking,
                 side,
                 frame,
+                camera=(
+                    (cam["path"], cam["offsets"][i - 1])
+                    if cam and cam["offsets"][i - 1] is not None
+                    else None
+                ),
             )
         if key != signature(path):
             raise ValueError(t("recording_changed"))
@@ -323,6 +341,7 @@ def generate(path, output):
                         "side": "wide" if wide else side,
                         "frame": frame,
                         "source": str(path),
+                        **({"camera": cam} if cam else {}),
                     }
                 )
             )
@@ -360,11 +379,17 @@ def scan():
     output = library.current()
     prefix = config.load()["obs"]["replayPrefix"]
     since = (output / ".since").stat().st_mtime
+    # Source Record's camera files are inputs of other recordings, never Shorts of their own.
+    camera_folder = cameras.folder()
     for directory in config.sources():
         if not directory.is_dir():
             continue
         for path in directory.iterdir():
-            if path.suffix.lower() not in (".mkv", ".mp4") or path.is_symlink():
+            if (
+                path.suffix.lower() not in (".mkv", ".mp4")
+                or path.is_symlink()
+                or path.parent == camera_folder
+            ):
                 continue
             try:
                 delay = 5 if path.name.startswith(prefix) else 60

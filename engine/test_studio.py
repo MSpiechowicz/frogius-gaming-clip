@@ -43,6 +43,23 @@ class TestStudio(IsolatedTest):
             edit=dict(self.row["edit"], start=0.1, end=0.8, logo="right"),
         )
 
+    def test_publication_marks(self):
+        self.assertEqual(self.row["published"], {"YouTube": False, "TikTok": False})
+        self.assertTrue(config.load()["hidePublished"])
+        row = studio.run(dict(self.req, op="published", channels={"YouTube": True, "TikTok": True}))
+        self.assertEqual(row["published"], {"YouTube": True, "TikTok": True})
+        self.assertEqual(len(row["history"]), 2)
+        row = studio.run(dict(self.req, op="published", channels={"TikTok": False}))
+        self.assertEqual(studio.run({"op": "list"})[0]["published"], {"YouTube": True, "TikTok": False})
+        self.assertEqual(len(row["history"]), 3)
+        for bad in ({}, {"Vimeo": True}, {"YouTube": 1}, None):
+            with self.assertRaises(ValueError):
+                studio.run(dict(self.req, op="published", channels=bad))
+        studio.settings_set({"hidePublished": False})
+        self.assertFalse(config.load()["hidePublished"])
+        with self.assertRaises(ValueError):
+            studio.settings_set({"hidePublished": "no"})
+
     def test_default_positions_on_new_and_saved_clips(self):
         defaults = dict(logo=dict(x=0, y=1400), captions=dict(y=900),
                         title=dict(x=70, y=42, size=80))

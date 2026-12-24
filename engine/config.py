@@ -51,6 +51,8 @@ def defaults():
             "rightSuffix": "Right",
             "scenes": {"talking": "Just Talking", "gaming": "Gaming", "coding": "Coding"},
             "replayPrefix": "Replay ",
+            # Source Record writes the full-resolution camera here (camera.py); "" turns it off.
+            "camera": str(videos / "OBS" / "Camera"),
         },
         "youtube": {
             "clientSecrets": "",
@@ -65,6 +67,8 @@ def defaults():
         "defaults": {},
         # How many of the newest clips the library lists; search always covers every clip.
         "recentClips": 30,
+        # Clips marked as published stay out of the library, search included.
+        "hidePublished": True,
     }
 
 

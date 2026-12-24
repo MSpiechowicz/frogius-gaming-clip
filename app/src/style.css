@@ -1616,6 +1616,15 @@ button.line-btn {
 button.line-btn:hover:enabled {
   background: #ffffff0d;
 }
+/* a publication mark that is set */
+button.line-btn.on {
+  color: var(--green);
+  background: #99ef8210;
+  border-color: #99ef8255;
+}
+button.line-btn.on:hover:enabled {
+  background: #99ef821f;
+}
 button.soft {
   background: #2a3036;
   border-color: #3a4147;

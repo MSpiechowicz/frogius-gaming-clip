@@ -60,7 +60,8 @@ The example below assumes `xdg-user-dir VIDEOS` returns `~/Videos`, also the fal
     "config": "~/.config/obs-studio",
     "rightSuffix": "Right",
     "scenes": {"talking": "Just Talking", "gaming": "Gaming", "coding": "Coding"},
-    "replayPrefix": "Replay "
+    "replayPrefix": "Replay ",
+    "camera": "~/Videos/OBS/Camera"
   },
   "youtube": {
     "clientSecrets": "",
@@ -110,6 +111,8 @@ Existing `engine/.local/whisper/` and `engine/.local/mmproj.gguf` also work. Mod
 The timer checks the top level of each source folder about once a minute for closed MKV and MP4 files newer than `.since`. Replays need five seconds to settle, other recordings one minute. Ordinary landscape recordings under 60 seconds are skipped. Replays and vertical recordings up to 180 seconds stay whole. For longer recordings the picker looks for up to two 60–180 second highlights. Inspect the timer with `systemctl --user status frogius-clips.timer` and the scan log with `journalctl --user -u frogius-clips.service`.
 
 For Gaming and Coding the default OBS canvas is 1920 × 1080, with a camera in the lower left or lower right. The sampled camera rectangle is 448 × 252 at x=88 or 1384 and y=742. Scene collection names ending in `rightSuffix` select the right corner. The output uses 608 pixels for the camera above 1312 pixels of cropped gameplay. Scene names, replay filename prefix and OBS config directory are configurable. Keep OBS logs available. The scene at recording start or replay save determines the layout for the whole clip. Keep the original recording for later reframing.
+
+For a sharp camera, add the Source Record filter (obs-source-record) to the Webcam source in the Gaming collections: record together with the recording, with its replay buffer on, into the `obs.camera` folder at the camera's native resolution. The engine pairs each recording or replay with the camera file that ended at the same time, measures the offset frame by frame and renders the top panel from the camera file with the same view as the overlay. Without a clear match it keeps the overlay crop. Camera files are never turned into Shorts of their own; keep them for later reframing.
 
 - Close the window to hide it in the tray. Choose Quit to exit. OpenDeck can launch `~/.local/bin/frogius-clips` with `--latest`, `--ai` or `--folder`. Use OBS replay buffer controls to save replays.
 - Space toggles playback and Ctrl+S saves outside text fields. The library detects folders with `cuts.json` and MP4s, preferring a `-clean` copy when available. `Studio/` stores thumbnails and project state.

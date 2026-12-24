@@ -223,6 +223,15 @@ function RecentClips({ settings }) {
         />
       </label>
       <p>{t("recentClipsHint")}</p>
+      <label className="toggle">
+        {t("hidePublished")}
+        <input
+          type="checkbox"
+          checked={settings.config.hidePublished ?? true}
+          onChange={(e) => settings.save({ hidePublished: e.target.checked })}
+        />
+      </label>
+      <p>{t("hidePublishedHint")}</p>
     </>
   );
 }
