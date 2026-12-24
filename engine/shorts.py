@@ -130,7 +130,14 @@ def render(
         )
     graph = layout + "[canvas]setsar=1[portrait];"
     if portrait and (wide or side):
-        graph = replay.split_graph("wide" if wide else side, frame, camera and "3:v")
+        graph = replay.split_graph("wide" if wide else side, frame, camera and "camera")
+        if camera:
+            # A camera file that starts late or ends early holds its first or last frame.
+            late = max(0.0, -(start + camera[1]))
+            graph = (
+                f"[3:v]tpad=start_mode=clone:start_duration={late:.3f}"
+                f":stop_mode=clone:stop_duration={cameras.MAX_GAP}[camera];" + graph
+            )
     elif portrait:
         # Camera is slightly right of centre in the 1920x1080 scene.
         anchor = 0.56 if talking else 0.5
@@ -163,7 +170,7 @@ def render(
         )
     extra = []
     if camera:
-        extra = ["-ss", f"{start + camera[1]:.3f}", "-i", str(camera[0])]
+        extra = ["-ss", f"{max(0.0, start + camera[1]):.3f}", "-i", str(camera[0])]
     if portrait and titled:
         title = dest.with_suffix(".png")
         try:

@@ -134,7 +134,16 @@ class TestCamera(IsolatedTest):
         ):
             shorts.render(main, dest, 1, 2, False, 1, portrait=True, side="left",
                           frame=replay.TIGHT_FRAME["left"], camera=(self.cam, 0.7))
-        graph = calls[-1][calls[-1].index("-filter_complex") + 1]
-        self.assertIn("[3:v]fps=30,scale=1920:1080", graph)
-        self.assertIn("[4:v]overlay", graph)
-        self.assertTrue(dest.is_file())
+            graph = calls[-1][calls[-1].index("-filter_complex") + 1]
+            self.assertIn("[3:v]tpad=start_mode=clone:start_duration=0.000", graph)
+            self.assertIn("[camera]fps=30,scale=1920:1080", graph)
+            self.assertIn("[4:v]overlay", graph)
+            self.assertTrue(dest.is_file())
+            # A camera that started 1.5 s after the recording: its first frame is held.
+            dest = self.root / "late.mp4"
+            shorts.render(main, dest, 1, 2, False, 1, portrait=True, side="left",
+                          frame=replay.TIGHT_FRAME["left"], camera=(self.cam, -1.5))
+            cmd = calls[-1]
+            self.assertEqual(cmd[cmd.index(str(self.cam)) - 2], "0.000")
+            self.assertIn("start_duration=0.500", cmd[cmd.index("-filter_complex") + 1])
+            self.assertTrue(dest.is_file())

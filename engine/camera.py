@@ -27,6 +27,9 @@ SAMPLE = 60
 MIN_PEAK = 0.3
 MIN_MARGIN = 0.1
 MIN_IMAGE = 0.6
+# Source Record may start a little after the recording: up to this much missing
+# camera at either end of a cut is filled with its first or last frame.
+MAX_GAP = 3.0
 # A replay's camera file may still be written shortly after the replay itself.
 SETTLE = 300
 
@@ -134,10 +137,16 @@ def offset(main, side, start, length, cam, cam_duration, guess):
     """The camera offset for one cut, or None when the match is not clear."""
     import numpy as np
 
-    length = min(length, SAMPLE)
+    # The camera may start after the cut does: compare a later part of the cut,
+    # so that every offset within SEARCH of the guess lies inside the camera file.
+    end = start + length
+    start = start + max(0.0, SEARCH - start - guess)
+    length = min(end - start, SAMPLE)
+    if length < 2:
+        return None
     a = gray(main, start, length, overlay_crop(side))
-    begin = max(0.0, start + guess - SEARCH)
-    b = gray(cam, begin, length + 2 * SEARCH + (start + guess - SEARCH - begin), CAMERA_CROP)
+    begin = start + guess - SEARCH
+    b = gray(cam, begin, length + 2 * SEARCH, CAMERA_CROP)
     if len(a) < 2 * FPS or len(b) < len(a):
         return None
     # Changes between frames two apart: sharp in time, and a repeated frame does not blank them.
@@ -154,8 +163,6 @@ def offset(main, side, start, length, cam, cam_duration, guess):
     if image is None or image[0] < MIN_IMAGE:
         return None
     found = begin + best / FPS - start
-    if start + found < 0 or start + found + length > cam_duration + 0.1:
-        return None
     return round(found, 3)
 
 
@@ -172,7 +179,9 @@ def match(main, duration, side, cuts, busy):
             offsets = []
             for start, length in cuts:
                 found = offset(main, side, start, length, cam, cam_duration, guess)
-                if found is not None and start + found + length > cam_duration + 0.1:
+                if found is not None and (
+                    start + found < -MAX_GAP or start + found + length > cam_duration + MAX_GAP
+                ):
                     found = None
                 offsets.append(found)
             if any(o is not None for o in offsets):
